@@ -1,0 +1,427 @@
+/* ---- PlannerTab (plnr-) — iOS Liquid Glass ---- */
+
+.plnr-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--lg-text);
+  min-width: 0;
+}
+
+/* Shared glass card recipe */
+.plnr-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--lg-card);
+  border: 1px solid var(--lg-stroke);
+  border-radius: var(--lg-radius);
+  box-shadow: var(--lg-shadow);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+
+.plnr-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 45%;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0.02) 42%
+  );
+  pointer-events: none;
+}
+
+/* ---- Calendar card ---- */
+
+.plnr-calendar {
+  padding: 14px 12px 12px;
+}
+
+.plnr-cal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.plnr-cal-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.plnr-nav-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--lg-stroke);
+  background: var(--lg-card-strong);
+  color: var(--lg-text);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 0 2px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.plnr-nav-btn:hover {
+  border-color: var(--lg-stroke-strong);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.plnr-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 4px;
+}
+
+.plnr-weekday {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--lg-muted);
+  padding: 4px 0;
+}
+
+.plnr-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.plnr-day {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--lg-radius-sm);
+  background: transparent;
+  color: var(--lg-text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.plnr-day:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.plnr-day--dim {
+  color: var(--lg-muted);
+  opacity: 0.45;
+}
+
+.plnr-day--today {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.plnr-day--selected,
+.plnr-day--selected:hover {
+  background: var(--accent);
+  color: #0d1017;
+  font-weight: 800;
+  opacity: 1;
+}
+
+.plnr-day-num {
+  line-height: 1;
+}
+
+.plnr-dots {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.plnr-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.plnr-day--selected .plnr-dot {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Section headings ---- */
+
+.plnr-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 0 2px;
+}
+
+.plnr-section-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+
+.plnr-section-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lg-muted);
+  white-space: nowrap;
+}
+
+.plnr-count-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.plnr-count-pill--red {
+  background: rgba(248, 113, 113, 0.18);
+  color: #f87171;
+}
+
+.plnr-count-pill--green {
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+}
+
+/* ---- Priority pill (shared) ---- */
+
+.plnr-pill {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---- Event cards (day agenda) ---- */
+
+.plnr-events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plnr-event {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.plnr-event--done {
+  opacity: 0.72;
+}
+
+.plnr-event-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.plnr-event-day {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.plnr-event-month {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.9;
+}
+
+.plnr-event-divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--lg-stroke);
+  flex-shrink: 0;
+}
+
+.plnr-event-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plnr-event-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plnr-event-title--done {
+  text-decoration: line-through;
+  color: var(--lg-muted);
+}
+
+.plnr-event-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plnr-event-tag {
+  font-size: 11px;
+  color: var(--lg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Due-time chip ---- */
+
+.plnr-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--lg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.plnr-time svg {
+  flex-shrink: 0;
+}
+
+.plnr-time--overdue {
+  color: #f87171;
+}
+
+/* ---- Status circle ---- */
+
+.plnr-status {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1.5px solid var(--lg-stroke-strong);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  color: transparent;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.plnr-status:hover {
+  border-color: var(--accent);
+}
+
+.plnr-status--doing {
+  border-color: var(--accent);
+}
+
+.plnr-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.plnr-status--done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d1017;
+}
+
+/* ---- Due list ---- */
+
+.plnr-due-card {
+  padding: 2px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.plnr-due-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--lg-stroke);
+  min-width: 0;
+}
+
+.plnr-due-card > .plnr-due-row:last-of-type {
+  border-bottom: none;
+}
+
+.plnr-due-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plnr-due-date {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.plnr-due-date--overdue {
+  color: #f87171;
+}
+
+.plnr-due-more {
+  text-align: center;
+  font-size: 11px;
+  color: var(--lg-muted);
+  padding: 9px 0 11px;
+}
+
+/* ---- Empty state ---- */
+
+.plnr-empty {
+  text-align: center;
+  font-size: 12px;
+  color: var(--lg-muted);
+  padding: 18px 12px;
+  border: 1px dashed var(--lg-stroke);
+  border-radius: var(--lg-radius);
+}

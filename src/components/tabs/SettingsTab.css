@@ -1,0 +1,384 @@
+/* ---- SettingsTab (stg-) — iOS Liquid Glass ---- */
+
+.stg-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--lg-text);
+  min-width: 0;
+}
+
+/* Shared glass card recipe */
+.stg-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--lg-card);
+  border: 1px solid var(--lg-stroke);
+  border-radius: var(--lg-radius);
+  box-shadow: var(--lg-shadow);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+
+.stg-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 45%;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0.02) 42%
+  );
+  pointer-events: none;
+}
+
+/* ---- Header ---- */
+
+.stg-header {
+  padding: 4px 2px 0;
+}
+
+.stg-title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.stg-subtitle {
+  font-size: 13px;
+  color: var(--lg-muted);
+  margin: 4px 0 0;
+}
+
+/* ---- Identity card ---- */
+
+.stg-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 22px 16px 18px;
+}
+
+.stg-app-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--lg-radius);
+  background-color: var(--accent);
+  background-image: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.3),
+    rgba(255, 255, 255, 0) 55%,
+    rgba(0, 0, 0, 0.22)
+  );
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 22px var(--accent-soft);
+  margin-bottom: 12px;
+}
+
+.stg-app-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.stg-app-desc {
+  font-size: 12px;
+  color: var(--lg-muted);
+  margin-top: 3px;
+}
+
+.stg-badges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.stg-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.stg-badge--neutral {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--lg-muted);
+}
+
+.stg-badge--green {
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+}
+
+/* ---- Autostart feature card ---- */
+
+.stg-feature {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 16px;
+}
+
+.stg-feature-text {
+  min-width: 0;
+}
+
+.stg-feature-title {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.stg-feature-desc {
+  font-size: 11.5px;
+  color: var(--lg-muted);
+  margin-top: 3px;
+}
+
+/* ---- Switch ---- */
+
+.stg-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--lg-stroke-strong);
+  background: rgba(255, 255, 255, 0.12);
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.stg-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s ease;
+}
+
+.stg-switch--on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.stg-switch--on .stg-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* ---- Reminders card ---- */
+
+.stg-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stg-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.stg-reminder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  transition: opacity 0.2s ease;
+}
+
+.stg-reminder-row--disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.stg-time-input {
+  color-scheme: dark;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lg-text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--lg-stroke);
+  border-radius: var(--lg-radius-sm);
+  padding: 6px 10px;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.stg-time-input:hover:not(:disabled) {
+  border-color: var(--lg-stroke-strong);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.stg-time-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.stg-time-input:disabled {
+  cursor: default;
+}
+
+/* ---- Section cards (Giao diện / Dữ liệu) ---- */
+
+.stg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 16px 16px;
+}
+
+.stg-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.stg-field-label {
+  font-size: 12px;
+  color: var(--lg-muted);
+}
+
+/* Color tiles: 3 x 2 */
+
+.stg-color-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.stg-tile {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: var(--lg-radius-sm);
+  border: 1px solid var(--lg-stroke);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--lg-text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.stg-tile:hover {
+  border-color: var(--lg-stroke-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.stg-tile--active,
+.stg-tile--active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.stg-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.stg-tile-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Data card ---- */
+
+.stg-data-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stg-data-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.stg-data-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.stg-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.stg-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.stg-data-sub {
+  font-size: 11px;
+  color: var(--lg-muted);
+}
+
+.stg-data-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding-top: 10px;
+  border-top: 1px solid var(--lg-stroke);
+}
+
+.stg-data-count {
+  font-weight: 700;
+}
+
+.stg-footnote {
+  font-size: 11px;
+  color: var(--lg-muted);
+  padding-top: 2px;
+}
+
+/* ---- Footer ---- */
+
+.stg-footer {
+  text-align: center;
+  font-size: 11px;
+  color: var(--lg-muted);
+  padding: 2px 0 14px;
+}
