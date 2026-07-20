@@ -1,0 +1,185 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 45, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'DEPLOY_PATH',
+            defaultValue: '/opt/stickytodo',
+            description: 'Thư mục chứa docker-compose.yml + .env trên máy chạy Jenkins (docker.sock)'
+        )
+        booleanParam(
+            name: 'DEPLOY',
+            defaultValue: true,
+            description: 'Sau khi push Harbor: pull image và docker compose up -d'
+        )
+        booleanParam(
+            name: 'RUN_CLIENT_CHECKS',
+            defaultValue: true,
+            description: 'npm ci + npm run build (TypeScript/Vite) trong container node:20'
+        )
+    }
+
+    environment {
+        REGISTRY       = 'harbor.volcanion.vn'
+        HARBOR_PROJECT = 'myorg'
+        IMAGE_NAME     = "${HARBOR_PROJECT}/stickytodo-api"
+        DOCKER_CRED    = 'harbor-credentials'
+        FULL_IMAGE     = "${REGISTRY}/${IMAGE_NAME}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Client checks') {
+            when {
+                expression { return params.RUN_CLIENT_CHECKS }
+            }
+            steps {
+                sh '''
+                    set -e
+                    docker run --rm \
+                      -v "$PWD":/workspace \
+                      -w /workspace \
+                      node:20-bookworm \
+                      bash -lc 'npm ci && npm run build'
+                '''
+            }
+        }
+
+        stage('Server build') {
+            steps {
+                sh '''
+                    set -e
+                    docker run --rm \
+                      -v "$PWD":/workspace \
+                      -w /workspace \
+                      mcr.microsoft.com/dotnet/sdk:10.0 \
+                      bash -lc 'dotnet restore server/StickyTodo.sln && dotnet build server/StickyTodo.sln -c Release --no-restore'
+                '''
+            }
+        }
+
+        stage('Docker build & push') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: env.DOCKER_CRED,
+                    usernameVariable: 'REG_USER',
+                    passwordVariable: 'REG_PASS'
+                )]) {
+                    sh '''
+                        set -e
+                        echo "$REG_PASS" | docker login "$REGISTRY" -u "$REG_USER" --password-stdin
+
+                        docker build \
+                          -t "${FULL_IMAGE}:${BUILD_NUMBER}" \
+                          -t "${FULL_IMAGE}:latest" \
+                          -f server/Dockerfile \
+                          server
+
+                        docker push "${FULL_IMAGE}:${BUILD_NUMBER}"
+                        docker push "${FULL_IMAGE}:latest"
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                expression { return params.DEPLOY }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: env.DOCKER_CRED,
+                    usernameVariable: 'REG_USER',
+                    passwordVariable: 'REG_PASS'
+                )]) {
+                    sh '''
+                        set -e
+                        DEPLOY_PATH="${DEPLOY_PATH}"
+                        mkdir -p "$DEPLOY_PATH"
+
+                        cp server/docker-compose.yml "$DEPLOY_PATH/docker-compose.yml"
+                        if [ ! -f "$DEPLOY_PATH/.env" ]; then
+                          cp server/.env.example "$DEPLOY_PATH/.env"
+                          echo "WARNING: created $DEPLOY_PATH/.env from example — set POSTGRES_PASSWORD and JWT_KEY before relying on this deploy"
+                        fi
+
+                        echo "$REG_PASS" | docker login "$REGISTRY" -u "$REG_USER" --password-stdin
+
+                        cd "$DEPLOY_PATH"
+
+                        if grep -q '^STICKYTODO_IMAGE=' .env; then
+                          sed -i "s|^STICKYTODO_IMAGE=.*|STICKYTODO_IMAGE=${FULL_IMAGE}|" .env
+                        else
+                          echo "STICKYTODO_IMAGE=${FULL_IMAGE}" >> .env
+                        fi
+
+                        if grep -q '^TAG=' .env; then
+                          sed -i "s|^TAG=.*|TAG=${BUILD_NUMBER}|" .env
+                        else
+                          echo "TAG=${BUILD_NUMBER}" >> .env
+                        fi
+
+                        # Export for compose variable substitution
+                        set -a
+                        # shellcheck disable=SC1091
+                        . ./.env
+                        set +a
+                        export STICKYTODO_IMAGE="${FULL_IMAGE}"
+                        export TAG="${BUILD_NUMBER}"
+
+                        docker compose pull api
+                        docker compose up -d
+                        docker compose ps
+                    '''
+                }
+            }
+        }
+
+        stage('Smoke test') {
+            when {
+                expression { return params.DEPLOY }
+            }
+            steps {
+                sh '''
+                    set -e
+                    PORT=5199
+                    if [ -f "${DEPLOY_PATH}/.env" ]; then
+                      VAL=$(grep -E '^API_HOST_PORT=' "${DEPLOY_PATH}/.env" | cut -d= -f2- | tr -d '\\r' || true)
+                      if [ -n "$VAL" ]; then PORT="$VAL"; fi
+                    fi
+
+                    for i in $(seq 1 15); do
+                      if curl -fsS "http://127.0.0.1:${PORT}/health" | grep -q healthy; then
+                        echo "Smoke OK on :${PORT}"
+                        exit 0
+                      fi
+                      sleep 3
+                    done
+
+                    echo "Smoke test failed"
+                    docker logs stickytodo-api --tail 100 || true
+                    exit 1
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker image prune -af --filter "until=24h" || true'
+            cleanWs()
+        }
+    }
+}

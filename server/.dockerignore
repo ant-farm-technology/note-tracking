@@ -1,0 +1,14 @@
+**/.git
+**/.vs
+**/bin
+**/obj
+**/.idea
+**/*.user
+**/*.suo
+**/docker-compose*.yml
+**/.env
+**/.env.*
+!**/.env.example
+**/deploy
+README.md
+**/*.md

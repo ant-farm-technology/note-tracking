@@ -74,7 +74,22 @@ Produces the installer/bundle under `src-tauri/target/release`.
 dotnet run --project server/src/StickyTodo.Api
 ```
 
-The API listens on `http://localhost:5199` (see `server/src/StickyTodo.Api/appsettings.json`). Configure the database connection string in `server/src/StickyTodo.Api/appsettings.Development.json` (defaults to a local PostgreSQL instance: `Host=localhost;Port=5432;Database=stickytodo`). EF Core migrations live under `server/src/StickyTodo.Infrastructure/Migrations`.
+The API listens on `http://localhost:5199` (see `server/src/StickyTodo.Api/Properties/launchSettings.json`). Configure the database connection string in `server/src/StickyTodo.Api/appsettings.Development.json` (defaults to a local PostgreSQL instance: `Host=localhost;Port=5432;Database=stickytodo`). EF Core migrations live under `server/src/StickyTodo.Infrastructure/Migrations`.
+
+#### Docker (API + PostgreSQL)
+
+```powershell
+cd server
+cp .env.example .env   # set POSTGRES_PASSWORD and JWT_KEY
+docker compose up -d --build
+curl http://localhost:5199/health
+```
+
+### Jenkins CI/CD (Harbor)
+
+Repo includes a root [`Jenkinsfile`](Jenkinsfile) that builds the sync API image, pushes to Harbor (`harbor.volcanion.vn/myorg/stickytodo-api`), deploys via `server/docker-compose.yml`, and smoke-tests `/health`.
+
+Full Jenkins + Harbor setup checklist: **[docs/JENKINS.md](docs/JENKINS.md)**.
 
 ## Data & sync
 
@@ -122,6 +137,7 @@ note-core/
 - [ARCHITECTURE.md](ARCHITECTURE.md) — system design, domain/application layering, sync protocol
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [CHANGELOG.md](CHANGELOG.md) — release history
+- [docs/JENKINS.md](docs/JENKINS.md) — Jenkins + Harbor CI/CD for the sync server
 
 ## License
 

@@ -1,0 +1,79 @@
+# Local / same-host deploy for StickyTodo sync API + PostgreSQL.
+# Jenkins sets STICKYTODO_IMAGE + TAG after pushing to Harbor.
+#
+# Local build:
+#   docker compose up -d --build
+# Pull from Harbor (after Jenkins push):
+#   export STICKYTODO_IMAGE=harbor.volcanion.vn/myorg/stickytodo-api
+#   export TAG=42
+#   docker compose pull api && docker compose up -d
+
+name: stickytodo
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: stickytodo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-stickytodo}
+      POSTGRES_USER: ${POSTGRES_USER:-stickytodo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - stickytodo_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - stickytodo-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    image: ${STICKYTODO_IMAGE:-stickytodo-api}:${TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: stickytodo-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Host=db;Port=5432;Database=${POSTGRES_DB:-stickytodo};Username=${POSTGRES_USER:-stickytodo};Password=${POSTGRES_PASSWORD}"
+      Jwt__Key: ${JWT_KEY:?set JWT_KEY in .env (min 32 chars)}
+      Jwt__Issuer: ${JWT_ISSUER:-stickytodo}
+      Jwt__Audience: ${JWT_AUDIENCE:-stickytodo}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_MINUTES:-30}
+      Jwt__RefreshTokenDays: ${JWT_REFRESH_DAYS:-30}
+      Cors__AllowedOrigins: ${CORS_ALLOWED_ORIGINS:-http://localhost:1420;tauri://localhost;http://tauri.localhost}
+    ports:
+      - "${API_HOST_PORT:-5199}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    networks:
+      - stickytodo-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  stickytodo-net:
+    driver: bridge
+
+volumes:
+  stickytodo_pg:
+    driver: local

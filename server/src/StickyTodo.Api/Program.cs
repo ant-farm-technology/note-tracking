@@ -1,16 +1,24 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using StickyTodo.Application.Dtos;
 using StickyTodo.Application.Services;
 using StickyTodo.Infrastructure;
+using StickyTodo.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
 
+var corsOrigins = builder.Configuration
+    .GetSection("Cors:AllowedOrigins")
+    .Get<string[]>()
+    ?? ParseOrigins(builder.Configuration["Cors:AllowedOrigins"])
+    ?? ["http://localhost:1420", "tauri://localhost", "http://tauri.localhost"];
+
 const string CorsPolicy = "tauri-client";
 builder.Services.AddCors(o => o.AddPolicy(CorsPolicy, p => p
-    .WithOrigins("http://localhost:1420", "tauri://localhost", "http://tauri.localhost")
+    .WithOrigins(corsOrigins)
     .AllowAnyMethod()
     .AllowAnyHeader()));
 
@@ -19,16 +27,26 @@ builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
 
+await ApplyMigrationsAsync(app.Services);
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-// No HTTPS redirect in dev: the Tauri webview talks plain http://localhost:5199.
+// No HTTPS redirect: Tauri webview and reverse proxies terminate TLS outside the app.
 app.UseCors(CorsPolicy);
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
+{
+    var dbOk = await db.Database.CanConnectAsync(ct);
+    return dbOk
+        ? Results.Ok(new { status = "healthy", database = "up" })
+        : Results.Json(new { status = "degraded", database = "down" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 
 // ---------- Auth ----------
 var auth = app.MapGroup("/api/auth").WithTags("Auth");
@@ -63,6 +81,13 @@ sync.MapPut("/notes", async (SyncPushRequest request, ClaimsPrincipal principal,
 
 app.Run();
 
+static async Task ApplyMigrationsAsync(IServiceProvider services)
+{
+    await using var scope = services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+}
+
 static IResult ToResult(AuthResult result) => result.Error switch
 {
     AuthError.None => Results.Ok(result.Response),
@@ -77,4 +102,11 @@ static Guid? GetUserId(ClaimsPrincipal principal)
     var sub = principal.FindFirstValue(ClaimTypes.NameIdentifier)
               ?? principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
     return Guid.TryParse(sub, out var id) ? id : null;
+}
+
+static string[]? ParseOrigins(string? raw)
+{
+    if (string.IsNullOrWhiteSpace(raw)) return null;
+    var parts = raw.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    return parts.Length == 0 ? null : parts;
 }

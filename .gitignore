@@ -3,3 +3,9 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/schemas/
+
+# Deploy / local secrets (never commit)
+.env
+server/.env
+**/.env
+!**/.env.example
