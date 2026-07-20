@@ -211,6 +211,7 @@ curl http://localhost:5199/health
 
 | Triệu chứng | Cách xử lý |
 |-------------|------------|
+| `unknown flag: --env-file` / không có `docker compose` | Trong container Jenkins chưa có Compose v2 plugin — pipeline sẽ tự cài, hoặc chạy một lần: `mkdir -p /usr/local/lib/docker/cli-plugins && curl -fsSL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose` |
 | `npm ci` báo thiếu `package-lock.json` dù repo có file | Docker-in-Docker path mismatch: pipeline phải dùng `--volumes-from "$(hostname)"`, không mount `-v "$PWD":...` |
 | `docker: not found` trong job | Cài `docker.io` vào container Jenkins (mục 3) |
 | `unauthorized` khi push | Sai ID credential / mật khẩu `ci-jenkins` / thiếu quyền project |

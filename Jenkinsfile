@@ -134,14 +134,24 @@ pipeline {
                           echo "TAG=${BUILD_NUMBER}" >> .env
                         fi
 
-                        # Do NOT `source` .env — values like CORS with ';' break the shell.
-                        # Pass env file to Compose and override image/tag for this build.
+                        # Jenkins image often has docker CLI without the Compose v2 plugin.
+                        if ! docker compose version >/dev/null 2>&1; then
+                          echo "Installing Docker Compose v2 CLI plugin..."
+                          mkdir -p /usr/local/lib/docker/cli-plugins
+                          curl -fsSL \
+                            "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64" \
+                            -o /usr/local/lib/docker/cli-plugins/docker-compose
+                          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+                          docker compose version
+                        fi
+
+                        # Compose auto-loads ./.env from the project dir — do not `source` it.
                         export STICKYTODO_IMAGE="${FULL_IMAGE}"
                         export TAG="${BUILD_NUMBER}"
 
-                        docker compose --env-file .env pull api
-                        docker compose --env-file .env up -d
-                        docker compose --env-file .env ps
+                        docker compose pull api
+                        docker compose up -d
+                        docker compose ps
                     '''
                 }
             }
