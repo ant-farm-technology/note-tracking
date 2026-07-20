@@ -86,7 +86,14 @@ ID credential Git dùng khi tạo job (bước 7), không hard-code trong `Jenki
 
 ## 6. Secrets trên máy deploy (`/opt/stickytodo`)
 
-Deploy stage chạy **cùng host** với Jenkins (qua `docker.sock`). Chuẩn bị trước lần deploy đầu:
+Pipeline hỗ trợ hai chế độ:
+
+| `DEPLOY_HOST` | Hành vi |
+|---------------|---------|
+| *(để trống)* | Deploy trên **cùng host** Jenkins (qua `docker.sock`) |
+| IP/hostname | Deploy qua **SSH** credential `jenkins-cd` sang server khác |
+
+Chuẩn bị trên **server deploy** (hoặc Jenkins host nếu deploy local) trước lần deploy đầu:
 
 ```bash
 sudo mkdir -p /opt/stickytodo
@@ -103,10 +110,41 @@ API_HOST_PORT=5199
 # STICKYTODO_IMAGE / TAG sẽ bị Jenkins ghi đè mỗi build
 ```
 
-Nếu chưa tạo `.env`, pipeline sẽ copy từ `.env.example` và **cảnh báo** — nhớ sửa secrets ngay.
+Nếu chưa tạo `.env`, pipeline **local** sẽ copy từ `.env.example` và **cảnh báo** — nhớ sửa secrets ngay.  
+Deploy **remote** bắt buộc phải có `.env` sẵn trên server (pipeline không tạo giúp).
 
 Mở firewall nội bộ nếu API cần truy cập từ ngoài origin (qua Cloudflare/nginx riêng).
 Port mặc định host: **5199**.
+
+### 6.1 Deploy sang server khác (SSH `jenkins-cd`)
+
+**Trên server deploy** (không phải máy Jenkins):
+
+1. Cài Docker Engine + Docker Compose v2 (`docker compose version`).
+2. User SSH trong credential `jenkins-cd` phải chạy được `docker` (thêm vào group `docker` hoặc dùng `root`).
+3. Thêm **public key** của `jenkins-cd` vào `~/.ssh/authorized_keys` của user đó.
+4. Tạo `/opt/stickytodo/.env` với secrets (xem mẫu trên).
+5. Mở port **5199** (hoặc port trong `API_HOST_PORT`) nếu nginx/Cloudflare trỏ vào server này.
+
+**Trên Jenkins** (credential đã có sẵn theo ảnh):
+
+| ID | Dùng cho |
+|----|----------|
+| `harbor-credentials` | Build + push image; `docker login` trên server deploy để pull |
+| `github-token` | Checkout repo private |
+| `jenkins-cd` | SSH Username with private key → deploy remote |
+
+**Cấu hình job:** Build with Parameters → điền `DEPLOY_HOST` = IP/hostname server deploy (không gồm user — user lấy từ credential `jenkins-cd`).
+
+**Nginx / Cloudflare:** nếu API chạy trên server mới, sửa upstream `stickytodo.volcanion.vn` trỏ tới IP server deploy:5199 thay vì Jenkins host.
+
+**Kiểm tra SSH từ container Jenkins** (một lần):
+
+```bash
+docker exec -it jenkins bash
+apt-get update && apt-get install -y openssh-client
+ssh -i /path/to/key user@DEPLOY_HOST docker ps
+```
 
 ---
 
@@ -133,6 +171,7 @@ Port mặc định host: **5199**.
 
 | Param | Mặc định | Ý nghĩa |
 |-------|----------|---------|
+| `DEPLOY_HOST` | *(trống)* | IP server deploy; trống = deploy local |
 | `DEPLOY_PATH` | `/opt/stickytodo` | Thư mục compose trên host |
 | `DEPLOY` | `true` | Push xong thì `compose up` |
 | `RUN_CLIENT_CHECKS` | `true` | Chạy `npm ci && npm run build` |
@@ -159,8 +198,9 @@ Checkout
   → Client checks (node:20) npm ci + npm run build
   → Server build (dotnet sdk:10) restore + build Release
   → docker build server/Dockerfile → push Harbor :BUILD_NUMBER + :latest
-  → copy compose → /opt/stickytodo → compose pull/up
-  → curl http://127.0.0.1:$API_HOST_PORT/health  (expect "healthy")
+  → (local) copy compose → /opt/stickytodo → compose pull/up
+  → (remote) scp compose + ssh compose pull/up qua jenkins-cd
+  → curl health trên host deploy (local hoặc remote)
 ```
 
 API container:

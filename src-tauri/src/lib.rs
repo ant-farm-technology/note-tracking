@@ -118,7 +118,8 @@ fn tune_window_frame(window: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn tune_window_frame(_window: &tauri::WebviewWindow) {}
 
-/// Acrylic window effects shared by the hub and floating note windows.
+/// Acrylic window effects shared by the hub and floating note windows (desktop).
+#[cfg(desktop)]
 fn acrylic_effects() -> tauri::utils::config::WindowEffectsConfig {
     tauri::utils::config::WindowEffectsConfig {
         effects: vec![tauri::window::Effect::Acrylic],
@@ -150,6 +151,7 @@ pub(crate) fn open_main_window(app: &AppHandle) {
         (405.0, 720.0, 360.0, 640.0)
     };
 
+    #[cfg(desktop)]
     let result = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("StickyTodo")
         .decorations(false)
@@ -162,6 +164,14 @@ pub(crate) fn open_main_window(app: &AppHandle) {
         .skip_taskbar(false)
         .build();
 
+    #[cfg(mobile)]
+    let result = {
+        let _ = (pinned, width, height, min_width, min_height);
+        WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            .title("StickyTodo")
+            .build()
+    };
+
     match result {
         Ok(window) => tune_window_frame(&window),
         Err(err) => eprintln!("failed to open main window: {err}"),
@@ -171,30 +181,41 @@ pub(crate) fn open_main_window(app: &AppHandle) {
 /// Open (or focus, if it already exists) the floating webview window for a note.
 ///
 /// Window labels follow the `note-<id>` convention shared with the frontend.
+/// On mobile, multi-window sticky notes are not supported — opens/focuses hub instead.
 pub(crate) fn open_note_window(app: &AppHandle, note: &Note) {
-    let label = format!("note-{}", note.id);
-
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.set_focus();
+    #[cfg(mobile)]
+    {
+        let _ = note;
+        open_main_window(app);
         return;
     }
 
-    let url = WebviewUrl::App(format!("index.html?id={}", note.id).into());
-    let result = WebviewWindowBuilder::new(app, &label, url)
-        .title("StickyTodo")
-        .decorations(false)
-        .transparent(true)
-        .effects(acrylic_effects())
-        .always_on_top(note.always_on_top)
-        .inner_size(note.width, note.height)
-        .position(note.x, note.y)
-        .min_inner_size(220.0, 180.0)
-        .skip_taskbar(false)
-        .build();
+    #[cfg(desktop)]
+    {
+        let label = format!("note-{}", note.id);
 
-    match result {
-        Ok(window) => tune_window_frame(&window),
-        Err(err) => eprintln!("failed to open window {label}: {err}"),
+        if let Some(existing) = app.get_webview_window(&label) {
+            let _ = existing.set_focus();
+            return;
+        }
+
+        let url = WebviewUrl::App(format!("index.html?id={}", note.id).into());
+        let result = WebviewWindowBuilder::new(app, &label, url)
+            .title("StickyTodo")
+            .decorations(false)
+            .transparent(true)
+            .effects(acrylic_effects())
+            .always_on_top(note.always_on_top)
+            .inner_size(note.width, note.height)
+            .position(note.x, note.y)
+            .min_inner_size(220.0, 180.0)
+            .skip_taskbar(false)
+            .build();
+
+        match result {
+            Ok(window) => tune_window_frame(&window),
+            Err(err) => eprintln!("failed to open window {label}: {err}"),
+        }
     }
 }
 
@@ -321,12 +342,22 @@ fn spawn_reminder_loop(app: AppHandle) {
     });
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_autostart::init(
+    #[cfg(desktop)]
+    let mut builder = tauri::Builder::default();
+    #[cfg(mobile)]
+    let builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
-        ))
+        ));
+    }
+
+    builder
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             commands::list_notes,
@@ -371,9 +402,13 @@ pub fn run() {
 
             let handle = app.handle();
             open_main_window(handle);
+
+            #[cfg(desktop)]
             for note in notes.iter().filter(|n| n.popped) {
                 open_note_window(handle, note);
             }
+            #[cfg(mobile)]
+            let _ = notes;
 
             spawn_reminder_loop(handle.clone());
 

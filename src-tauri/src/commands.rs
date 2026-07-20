@@ -114,11 +114,14 @@ pub fn toggle_always_on_top(
 ) -> Result<bool, String> {
     let updated = state.update(&id, |note| note.always_on_top = !note.always_on_top)?;
 
+    #[cfg(desktop)]
     if let Some(window) = app.get_webview_window(&window_label(&id)) {
         window
             .set_always_on_top(updated.always_on_top)
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(mobile)]
+    let _ = app;
 
     emit_changed(&app);
     Ok(updated.always_on_top)
@@ -217,33 +220,39 @@ pub fn set_settings(
     settings_state: State<'_, SettingsStore>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    use tauri_plugin_autostart::ManagerExt;
-
     // Persist first so the rest of the settings survive an autostart failure.
     let previous = settings_state.get();
     let saved = settings_state.set(settings)?;
 
-    // Only touch the autolaunch registration when the value actually changed,
-    // and never let its failure fail the save: an autostart problem must not
-    // break unrelated settings (reminders, glass level, ...).
-    if saved.autostart != previous.autostart {
-        let al = app.autolaunch();
-        let autostart_result = if saved.autostart {
-            al.enable()
-        } else {
-            al.disable()
-        };
-        if let Err(e) = autostart_result {
-            eprintln!(
-                "[settings] settings saved, but {} autostart failed: {e}",
-                if saved.autostart {
-                    "enabling"
-                } else {
-                    "disabling"
-                }
-            );
+    // Autostart is desktop-only (login items / startup apps).
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+
+        // Only touch the autolaunch registration when the value actually changed,
+        // and never let its failure fail the save: an autostart problem must not
+        // break unrelated settings (reminders, glass level, ...).
+        if saved.autostart != previous.autostart {
+            let al = app.autolaunch();
+            let autostart_result = if saved.autostart {
+                al.enable()
+            } else {
+                al.disable()
+            };
+            if let Err(e) = autostart_result {
+                eprintln!(
+                    "[settings] settings saved, but {} autostart failed: {e}",
+                    if saved.autostart {
+                        "enabling"
+                    } else {
+                        "disabling"
+                    }
+                );
+            }
         }
     }
+    #[cfg(mobile)]
+    let _ = previous;
 
     emit_changed(&app);
     Ok(saved)
@@ -269,6 +278,7 @@ pub async fn set_hub_pinned(
         } else {
             (405.0, 720.0, 360.0, 640.0)
         };
+        #[cfg(desktop)]
         window.set_always_on_top(pinned).map_err(|e| e.to_string())?;
         // Relax/raise the minimum before resizing so the new size isn't clamped.
         window

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">"StickyTodo"</string>
+    <string name="main_activity_title">"StickyTodo"</string>
+</resources>

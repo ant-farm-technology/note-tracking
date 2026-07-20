@@ -3,6 +3,11 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/schemas/
+# Android Studio / Gradle local (keep gen/android project files; ignore caches)
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/**/jniLibs/
 
 # Local Windows installers (built by `npm run tauri build`)
 /release/
@@ -13,5 +18,26 @@ server/.env
 **/.env
 !**/.env.example
 
-# Visual Studio
-server/.vs/
+# --- .NET 10 backend (server/) ---
+server/**/[Bb]in/
+server/**/[Oo]bj/
+server/**/[Dd]ebug/
+server/**/[Rr]elease/
+server/**/*.user
+server/**/*.suo
+server/**/*.userosscache
+server/**/TestResults/
+server/**/*.nupkg
+server/**/*.snupkg
+server/**/.vs/
+server/**/*.rsuser
+server/**/artifacts/
+server/**/*.Publish.xml
+server/**/*.pubxml
+server/**/MigrationBackup/
+
+# Visual Studio / Rider
+**/.vs/
+**/.idea/
+*.swp
+*~

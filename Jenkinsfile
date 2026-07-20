@@ -10,9 +10,14 @@ pipeline {
 
     parameters {
         string(
+            name: 'DEPLOY_HOST',
+            defaultValue: '',
+            description: 'IP/hostname server deploy (VD: 203.0.113.50). Để trống = deploy trên cùng host Jenkins'
+        )
+        string(
             name: 'DEPLOY_PATH',
             defaultValue: '/opt/stickytodo',
-            description: 'Thư mục chứa docker-compose.yml + .env trên máy chạy Jenkins (docker.sock)'
+            description: 'Thư mục docker-compose + .env trên server deploy'
         )
         booleanParam(
             name: 'DEPLOY',
@@ -31,6 +36,7 @@ pipeline {
         HARBOR_PROJECT = 'myorg'
         IMAGE_NAME     = "${HARBOR_PROJECT}/stickytodo-api"
         DOCKER_CRED    = 'harbor-credentials'
+        SSH_CRED       = 'jenkins-cd'
         FULL_IMAGE     = "${REGISTRY}/${IMAGE_NAME}"
     }
 
@@ -48,9 +54,6 @@ pipeline {
             steps {
                 sh '''
                     set -e
-                    # Jenkins runs in Docker with a named volume for JENKINS_HOME.
-                    # Plain -v "$PWD":... is resolved on the Docker *host* and is empty.
-                    # --volumes-from shares the Jenkins container mounts instead.
                     docker run --rm \
                       --volumes-from "$(hostname)" \
                       -w "$PWD" \
@@ -97,9 +100,12 @@ pipeline {
             }
         }
 
-        stage('Deploy') {
+        stage('Deploy local') {
             when {
-                expression { return params.DEPLOY }
+                allOf {
+                    expression { return params.DEPLOY }
+                    expression { return !params.DEPLOY_HOST?.trim() }
+                }
             }
             steps {
                 withCredentials([usernamePassword(
@@ -111,44 +117,32 @@ pipeline {
                         set -e
                         DEPLOY_PATH="${DEPLOY_PATH}"
                         mkdir -p "$DEPLOY_PATH"
-
                         cp server/docker-compose.yml "$DEPLOY_PATH/docker-compose.yml"
                         if [ ! -f "$DEPLOY_PATH/.env" ]; then
                           cp server/.env.example "$DEPLOY_PATH/.env"
-                          echo "WARNING: created $DEPLOY_PATH/.env from example — set POSTGRES_PASSWORD and JWT_KEY before relying on this deploy"
+                          echo "WARNING: created $DEPLOY_PATH/.env from example — set POSTGRES_PASSWORD and JWT_KEY"
                         fi
-
-                        echo "$REG_PASS" | docker login "$REGISTRY" -u "$REG_USER" --password-stdin
-
-                        cd "$DEPLOY_PATH"
-
-                        if grep -q '^STICKYTODO_IMAGE=' .env; then
-                          sed -i "s|^STICKYTODO_IMAGE=.*|STICKYTODO_IMAGE=${FULL_IMAGE}|" .env
-                        else
-                          echo "STICKYTODO_IMAGE=${FULL_IMAGE}" >> .env
-                        fi
-
-                        if grep -q '^TAG=' .env; then
-                          sed -i "s|^TAG=.*|TAG=${BUILD_NUMBER}|" .env
-                        else
-                          echo "TAG=${BUILD_NUMBER}" >> .env
-                        fi
-
-                        # Jenkins image often has docker CLI without the Compose v2 plugin.
                         if ! docker compose version >/dev/null 2>&1; then
-                          echo "Installing Docker Compose v2 CLI plugin..."
                           mkdir -p /usr/local/lib/docker/cli-plugins
                           curl -fsSL \
                             "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64" \
                             -o /usr/local/lib/docker/cli-plugins/docker-compose
                           chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-                          docker compose version
                         fi
-
-                        # Compose auto-loads ./.env from the project dir — do not `source` it.
+                        cd "$DEPLOY_PATH"
+                        if grep -q '^STICKYTODO_IMAGE=' .env; then
+                          sed -i "s|^STICKYTODO_IMAGE=.*|STICKYTODO_IMAGE=${FULL_IMAGE}|" .env
+                        else
+                          echo "STICKYTODO_IMAGE=${FULL_IMAGE}" >> .env
+                        fi
+                        if grep -q '^TAG=' .env; then
+                          sed -i "s|^TAG=.*|TAG=${BUILD_NUMBER}|" .env
+                        else
+                          echo "TAG=${BUILD_NUMBER}" >> .env
+                        fi
+                        echo "$REG_PASS" | docker login "$REGISTRY" -u "$REG_USER" --password-stdin
                         export STICKYTODO_IMAGE="${FULL_IMAGE}"
                         export TAG="${BUILD_NUMBER}"
-
                         docker compose pull api
                         docker compose up -d
                         docker compose ps
@@ -157,35 +151,141 @@ pipeline {
             }
         }
 
-        stage('Smoke test') {
+        stage('Deploy remote') {
             when {
-                expression { return params.DEPLOY }
+                allOf {
+                    expression { return params.DEPLOY }
+                    expression { return params.DEPLOY_HOST?.trim() }
+                }
+            }
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: env.DOCKER_CRED,
+                        usernameVariable: 'REG_USER',
+                        passwordVariable: 'REG_PASS'
+                    ),
+                    sshUserPrivateKey(
+                        credentialsId: env.SSH_CRED,
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+                        REMOTE_HOST="${DEPLOY_HOST}"
+                        DEPLOY_PATH="${DEPLOY_PATH}"
+
+                        if ! command -v ssh >/dev/null 2>&1; then
+                          apt-get update -qq && apt-get install -y -qq openssh-client
+                        fi
+
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                          "$SSH_USER@$REMOTE_HOST" "mkdir -p '$DEPLOY_PATH'"
+
+                        scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                          server/docker-compose.yml "$SSH_USER@$REMOTE_HOST:$DEPLOY_PATH/docker-compose.yml"
+
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                          "$SSH_USER@$REMOTE_HOST" "
+                            test -f '$DEPLOY_PATH/.env' || {
+                              echo 'ERROR: missing $DEPLOY_PATH/.env on deploy server'
+                              exit 1
+                            }
+                          "
+
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                          "$SSH_USER@$REMOTE_HOST" \
+                          "REGISTRY='$REGISTRY' REG_USER='$REG_USER' REG_PASS='$REG_PASS' FULL_IMAGE='$FULL_IMAGE' BUILD_NUMBER='$BUILD_NUMBER' DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+set -e
+cd "$DEPLOY_PATH"
+if grep -q '^STICKYTODO_IMAGE=' .env; then
+  sed -i "s|^STICKYTODO_IMAGE=.*|STICKYTODO_IMAGE=${FULL_IMAGE}|" .env
+else
+  echo "STICKYTODO_IMAGE=${FULL_IMAGE}" >> .env
+fi
+if grep -q '^TAG=' .env; then
+  sed -i "s|^TAG=.*|TAG=${BUILD_NUMBER}|" .env
+else
+  echo "TAG=${BUILD_NUMBER}" >> .env
+fi
+echo "$REG_PASS" | docker login "$REGISTRY" -u "$REG_USER" --password-stdin
+export STICKYTODO_IMAGE="${FULL_IMAGE}"
+export TAG="${BUILD_NUMBER}"
+docker compose pull api
+docker compose up -d
+docker compose ps
+REMOTE
+                    '''
+                }
+            }
+        }
+
+        stage('Smoke test local') {
+            when {
+                allOf {
+                    expression { return params.DEPLOY }
+                    expression { return !params.DEPLOY_HOST?.trim() }
+                }
             }
             steps {
                 sh '''
                     set -e
-                    # Hit health from inside the API container (127.0.0.1 from Jenkins
-                    # container is not the host port publish).
                     for i in $(seq 1 15); do
                       if docker exec stickytodo-api curl -fsS http://127.0.0.1:8080/health | grep -q healthy; then
-                        echo "Smoke OK"
+                        echo "Smoke OK (local)"
                         exit 0
                       fi
                       sleep 3
                     done
-
-                    echo "Smoke test failed"
                     docker logs stickytodo-api --tail 100 || true
                     exit 1
                 '''
+            }
+        }
+
+        stage('Smoke test remote') {
+            when {
+                allOf {
+                    expression { return params.DEPLOY }
+                    expression { return params.DEPLOY_HOST?.trim() }
+                }
+            }
+            steps {
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: env.SSH_CRED,
+                    keyFileVariable: 'SSH_KEY',
+                    usernameVariable: 'SSH_USER'
+                )]) {
+                    sh '''
+                        set -e
+                        REMOTE_HOST="${DEPLOY_HOST}"
+                        PORT=5199
+
+                        if ! command -v ssh >/dev/null 2>&1; then
+                          apt-get update -qq && apt-get install -y -qq openssh-client
+                        fi
+
+                        for i in $(seq 1 15); do
+                          if ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                            "$SSH_USER@$REMOTE_HOST" \
+                            "curl -fsS http://127.0.0.1:${PORT}/health" | grep -q healthy; then
+                            echo "Smoke OK on $REMOTE_HOST:${PORT}"
+                            exit 0
+                          fi
+                          sleep 3
+                        done
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                          "$SSH_USER@$REMOTE_HOST" "docker logs stickytodo-api --tail 100" || true
+                        exit 1
+                    '''
+                }
             }
         }
     }
 
     post {
         always {
-            // Only dangling images — never prune -af (would delete Harbor / stack images)
-            sh 'docker image prune -f || true'
             deleteDir()
         }
     }
