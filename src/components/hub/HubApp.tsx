@@ -12,6 +12,8 @@ import {
   getSettings,
   listFocusSessions,
   listNotes,
+  resetLocalData,
+  sendNotification,
   setColor,
   setHubPinned,
   setSettings as apiSetSettings,
@@ -20,6 +22,20 @@ import {
   updateTodos,
 } from "../../api";
 import { ACCENTS } from "../../colors";
+import { addDaysKey, todayKey } from "../../dates";
+import { glassClass, glassStyle } from "../../glass";
+import {
+  clearLastSyncAt,
+  getAuth,
+  getLastAccountEmail,
+  getLastSyncAt,
+  isApplying,
+  login as syncLogin,
+  logout as syncLogout,
+  register as syncRegister,
+  setLastAccountEmail,
+  syncNow,
+} from "../../sync";
 import { newTodo } from "../../todos";
 import type {
   AppSettings,
@@ -44,7 +60,10 @@ import TasksTab from "./TasksTab";
 import NotesTab from "./NotesTab";
 import NoteDetail from "./NoteDetail";
 import FocusScreen from "./FocusScreen";
+import LoginScreen, { type AuthMode } from "./LoginScreen";
 import PinnedView from "./PinnedView";
+import DailyBriefing from "./DailyBriefing";
+import useFocusSession from "./useFocusSession";
 
 type HubTab = "tasks" | "notes" | "planner" | "settings";
 
@@ -76,6 +95,13 @@ interface PendingSave {
   todos: TodoItem[];
 }
 
+interface SyncUiState {
+  email: string | null;
+  syncing: boolean;
+  lastSyncAt: string | null;
+  error: string | null;
+}
+
 export default function HubApp() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [settings, setSettingsState] = useState<AppSettings | null>(null);
@@ -83,6 +109,11 @@ export default function HubApp() {
   const [detailNoteId, setDetailNoteId] = useState<string | null>(null);
   const [focusSessions, setFocusSessions] = useState<FocusSession[]>([]);
   const [focusOpen, setFocusOpen] = useState(false);
+  const [notesLoaded, setNotesLoaded] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [briefTick, setBriefTick] = useState(0);
+  /** One-shot request: expand + scroll this todo in the Tasks tab. */
+  const [focusTodoId, setFocusTodoId] = useState<string | null>(null);
 
   const quickAddRef = useRef<HTMLInputElement>(null);
   /** Notes with a debounced updateTodos still in flight — refetch keeps their local todos. */
@@ -105,6 +136,7 @@ export default function HubApp() {
             return local ? { ...fn, todos: local.todos } : fn;
           })
         );
+        setNotesLoaded(true);
       })
       .catch((err) => console.error("listNotes failed:", err));
     getSettings()
@@ -237,6 +269,147 @@ export default function HubApp() {
     [settings]
   );
 
+  // --- Account sync (hub window only) ---
+  const [sync, setSync] = useState<SyncUiState>(() => ({
+    email: getAuth()?.email ?? null,
+    syncing: false,
+    lastSyncAt: getLastSyncAt(),
+    error: null,
+  }));
+
+  /** Latest settings for callbacks that must not re-subscribe on change. */
+  const settingsRef = useRef<AppSettings | null>(null);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  const runSync = useCallback(async () => {
+    if (!getAuth()) return;
+    const serverUrl = settingsRef.current?.serverUrl;
+    if (!serverUrl) return;
+    setSync((s) => ({ ...s, syncing: true }));
+    const result = await syncNow(serverUrl);
+    setSync((s) => ({
+      ...s,
+      email: getAuth()?.email ?? null,
+      syncing: false,
+      lastSyncAt: getLastSyncAt(),
+      error: result.ok ? null : result.error ?? null,
+    }));
+  }, []);
+
+  // Initial sync: once, as soon as settings (→ serverUrl) are available.
+  const initialSyncDone = useRef(false);
+  useEffect(() => {
+    if (!settings || initialSyncDone.current) return;
+    initialSyncDone.current = true;
+    if (getAuth()) void runSync();
+  }, [settings, runSync]);
+
+  // Sync 3s after the last notes-changed — unless a sync itself caused it.
+  useEffect(() => {
+    let timer: number | undefined;
+    const unsubscribe = subscribeNotesChanged(() => {
+      if (isApplying() || !getAuth()) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void runSync();
+      }, 3000);
+    });
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [runSync]);
+
+  // Periodic sync every 5 minutes.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (getAuth()) void runSync();
+    }, 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, [runSync]);
+
+  /**
+   * Shared login/register flow (LoginScreen + Settings card):
+   * 1. authenticate against the server,
+   * 2. account-switching safety — if a DIFFERENT account synced on this
+   *    machine before, wipe the local notes + tombstones and forget the
+   *    sync cursor BEFORE the first sync, so one account's data never gets
+   *    pushed into another (first-ever login keeps local data so it uploads),
+   * 3. remember the account and run a full sync, then show the hub.
+   * Resolves to an error message on failure, null on success.
+   */
+  const handleAuth = useCallback(
+    async (
+      mode: AuthMode,
+      identifier: string,
+      password: string
+    ): Promise<string | null> => {
+      const serverUrl = settingsRef.current?.serverUrl;
+      if (!serverUrl) return "Chưa tải được cài đặt máy chủ";
+      const result =
+        mode === "login"
+          ? await syncLogin(serverUrl, identifier, password)
+          : await syncRegister(serverUrl, identifier, password);
+      if (!result.ok) return result.error ?? "Đăng nhập thất bại";
+
+      const newEmail = getAuth()?.email ?? identifier;
+      const previous = getLastAccountEmail();
+      if (previous !== null && previous !== newEmail) {
+        try {
+          await resetLocalData();
+        } catch (err) {
+          // Without the wipe, syncing would push the previous account's
+          // data into this one — abort; retrying logs in again.
+          console.error("resetLocalData failed:", err);
+          return "Không xoá được dữ liệu cục bộ — thử lại";
+        }
+        clearLastSyncAt();
+      }
+      setLastAccountEmail(newEmail);
+
+      // Full pull/push before showing the hub (runSync's setSync flips
+      // sync.email, which switches the UI from LoginScreen to the hub).
+      await runSync();
+      setSync((s) => ({ ...s, email: getAuth()?.email ?? newEmail }));
+      return null;
+    },
+    [runSync]
+  );
+
+  const handleLogin = useCallback(
+    async (email: string, password: string) => {
+      const error = await handleAuth("login", email, password);
+      if (error !== null) setSync((s) => ({ ...s, error }));
+    },
+    [handleAuth]
+  );
+
+  const handleRegister = useCallback(
+    async (email: string, password: string) => {
+      const error = await handleAuth("register", email, password);
+      if (error !== null) setSync((s) => ({ ...s, error }));
+    },
+    [handleAuth]
+  );
+
+  const handleLogout = useCallback(() => {
+    syncLogout();
+    // Back to the login gate with the hub state reset (local data on disk
+    // stays intact — only the session is dropped).
+    setTab("tasks");
+    setDetailNoteId(null);
+    setFocusOpen(false);
+    setBriefingOpen(false);
+    setSync({ email: null, syncing: false, lastSyncAt: null, error: null });
+  }, []);
+
+  const handleSyncNow = useCallback(() => {
+    void runSync();
+  }, [runSync]);
+
   // --- Pin mode ---
   const handlePin = useCallback(() => {
     setHubPinned(true)
@@ -250,7 +423,9 @@ export default function HubApp() {
       .catch((err) => console.error("setHubPinned failed:", err));
   }, []);
 
-  // --- Focus mode ---
+  // --- Focus mode (session state lives here — survives navigation & pin) ---
+  const focus = useFocusSession(refetchSessions);
+
   const focusTodaySec = useMemo(() => {
     const now = new Date();
     let sum = 0;
@@ -281,6 +456,40 @@ export default function HubApp() {
     [mutateNoteTodos]
   );
 
+  // --- Daily briefing ("Điểm tin đầu ngày") ---
+  // Re-check every 5 minutes (app left running overnight).
+  useEffect(() => {
+    const id = window.setInterval(() => setBriefTick((t) => t + 1), 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!settings || settings.hubPinned || !notesLoaded) return;
+    if (settings.lastBriefingDate === todayKey()) return;
+    const limit = addDaysKey(3);
+    const hasRelevant = notes.some((n) =>
+      n.todos.some(
+        (t) => t.status !== "done" && t.dueDate !== null && t.dueDate <= limit
+      )
+    );
+    if (hasRelevant) setBriefingOpen(true);
+  }, [settings, notes, notesLoaded, briefTick]);
+
+  const dismissBriefing = useCallback(() => {
+    setBriefingOpen(false);
+    handleSettingsChange({ lastBriefingDate: todayKey() });
+  }, [handleSettingsChange]);
+
+  const handleBriefingOpenTodo = useCallback(
+    (todoId: string) => {
+      dismissBriefing();
+      setFocusOpen(false);
+      setTab("tasks");
+      setFocusTodoId(todoId);
+    },
+    [dismissBriefing]
+  );
+
   // --- Window controls ---
   const handleMinimize = async () => {
     if (!isTauri) return;
@@ -307,13 +516,10 @@ export default function HubApp() {
     detailNoteId !== null
       ? notes.find((n) => n.id === detailNoteId) ?? null
       : null;
-  const fabVisible = tab === "tasks" || (tab === "notes" && !detailNote);
+  // FAB only lives on the Notes list: Tasks already has its quick-add bar.
+  const fabVisible = tab === "notes" && !detailNote;
 
   const handleFab = async () => {
-    if (tab === "tasks") {
-      quickAddRef.current?.focus();
-      return;
-    }
     try {
       const created = await createNote(false);
       setNotes((prev) =>
@@ -331,16 +537,18 @@ export default function HubApp() {
     0
   );
   const accent = ACCENTS[settings?.defaultColor ?? "yellow"];
-  const accentVars = {
+  const rootStyle = {
     "--accent": accent.accent,
     "--accent-soft": accent.soft,
+    ...glassStyle(settings?.glassLevel),
   } as CSSProperties;
+  const rootGlassClass = glassClass(settings?.glassLevel);
 
   // Wait for settings before choosing pinned vs. normal shell (Tauri only —
   // in the browser preview settings never resolve, so keep the normal shell).
   if (isTauri && !settings) {
     return (
-      <div className="hub-root" style={accentVars}>
+      <div className="hub-root" style={rootStyle}>
         <header className="hub-topbar" data-tauri-drag-region>
           <span className="hub-topbar-title">StickyTodo</span>
         </header>
@@ -349,12 +557,55 @@ export default function HubApp() {
     );
   }
 
+  // --- Logged-out gate: login screen instead of the hub (pinned or not).
+  // The window keeps its current size — the screen fits both layouts.
+  if (!sync.email) {
+    return (
+      <div className={`hub-root${rootGlassClass}`} style={rootStyle}>
+        <header className="hub-topbar" data-tauri-drag-region>
+          <span className="hub-topbar-title">StickyTodo</span>
+          <div className="hub-win-controls">
+            <button
+              type="button"
+              className="hub-win-btn"
+              onClick={handleMinimize}
+              title="Thu nhỏ"
+              aria-label="Thu nhỏ"
+            >
+              <MinusIcon />
+            </button>
+            <button
+              type="button"
+              className="hub-win-btn hub-win-btn--close"
+              onClick={handleClose}
+              title="Đóng"
+              aria-label="Đóng"
+            >
+              <XIcon />
+            </button>
+          </div>
+        </header>
+        <LoginScreen
+          serverUrl={settings?.serverUrl ?? ""}
+          onServerUrlChange={(serverUrl) =>
+            handleSettingsChange({ serverUrl })
+          }
+          onSubmit={handleAuth}
+        />
+      </div>
+    );
+  }
+
   // --- Pinned compact widget ---
   if (settings?.hubPinned) {
     return (
-      <div className="hub-root hub-root--pinned" style={accentVars}>
+      <div
+        className={`hub-root hub-root--pinned${rootGlassClass}`}
+        style={rootStyle}
+      >
         <PinnedView
           notes={notes}
+          focus={focus}
           onUnpin={handleUnpin}
           onClose={handleClose}
           onMutateTodos={mutateNoteTodos}
@@ -365,7 +616,7 @@ export default function HubApp() {
   }
 
   return (
-    <div className="hub-root" style={accentVars}>
+    <div className={`hub-root${rootGlassClass}`} style={rootStyle}>
       <header className="hub-topbar" data-tauri-drag-region>
         <span className="hub-topbar-title">StickyTodo</span>
         <div className="hub-win-controls">
@@ -407,7 +658,14 @@ export default function HubApp() {
             onMutateTodos={mutateNoteTodos}
             onQuickAdd={handleQuickAdd}
             focusTodaySec={focusTodaySec}
+            focusRemainingSec={
+              focus.phase === "running" || focus.phase === "paused"
+                ? focus.remainingSec
+                : null
+            }
             onOpenFocus={() => setFocusOpen(true)}
+            focusTodoId={focusTodoId}
+            onFocusTodoHandled={() => setFocusTodoId(null)}
           />
         )}
 
@@ -441,7 +699,18 @@ export default function HubApp() {
                 notesCount={notes.length}
                 todosCount={todosCount}
                 doneCount={doneCount}
+                sync={sync}
+                onLogin={handleLogin}
+                onRegister={handleRegister}
+                onLogout={handleLogout}
+                onSyncNow={handleSyncNow}
                 onChange={handleSettingsChange}
+                onTestNotification={() =>
+                  sendNotification(
+                    "StickyTodo",
+                    "Thông báo thử — mọi thứ hoạt động tốt 🎉"
+                  ).catch(console.error)
+                }
               />
             </div>
           ) : (
@@ -452,19 +721,29 @@ export default function HubApp() {
       {focusOpen && (
         <FocusScreen
           notes={notes}
+          session={focus}
           onBack={() => setFocusOpen(false)}
-          onSessionLogged={refetchSessions}
+          onPin={handlePin}
           onMarkTodoDone={handleMarkTodoDone}
         />
       )}
 
-      {fabVisible && !focusOpen && (
+      {briefingOpen && (
+        <DailyBriefing
+          notes={notes}
+          onMutateTodos={mutateNoteTodos}
+          onOpenTodo={handleBriefingOpenTodo}
+          onDismiss={dismissBriefing}
+        />
+      )}
+
+      {fabVisible && !focusOpen && !briefingOpen && (
         <button
           type="button"
           className="hub-fab"
           onClick={handleFab}
-          title={tab === "tasks" ? "Thêm việc nhanh" : "Tạo ghi chú mới"}
-          aria-label={tab === "tasks" ? "Thêm việc nhanh" : "Tạo ghi chú mới"}
+          title="Tạo ghi chú mới"
+          aria-label="Tạo ghi chú mới"
         >
           <PlusIcon width={20} height={20} strokeWidth={2} />
         </button>

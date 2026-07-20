@@ -22,11 +22,32 @@ pub struct AppSettings {
     /// `"HH:mm"` (24-hour local time) at which the daily summary fires.
     #[serde(default = "default_reminder_time")]
     pub daily_reminder_time: String,
+    /// Window translucency: `"solid"` | `"medium"` | `"clear"`.
+    /// Plain string by design — the value is only interpreted by the frontend.
+    #[serde(default = "default_glass_level")]
+    pub glass_level: String,
+    /// `"YYYY-MM-DD"` of the last day the daily briefing was shown;
+    /// `""` means never.
+    #[serde(default)]
+    pub last_briefing_date: String,
+    /// Base URL of the account-sync server (serialized as `serverUrl`).
+    #[serde(default = "default_server_url")]
+    pub server_url: String,
 }
 
 /// serde default for `daily_reminder_time` (files written by older versions).
 fn default_reminder_time() -> String {
     "09:00".to_string()
+}
+
+/// serde default for `glass_level` (files written by older versions).
+fn default_glass_level() -> String {
+    "medium".to_string()
+}
+
+/// serde default for `server_url` (files written by older versions).
+fn default_server_url() -> String {
+    "http://localhost:5199".to_string()
 }
 
 impl Default for AppSettings {
@@ -37,6 +58,9 @@ impl Default for AppSettings {
             hub_pinned: false,
             reminders_enabled: false,
             daily_reminder_time: default_reminder_time(),
+            glass_level: default_glass_level(),
+            last_briefing_date: String::new(),
+            server_url: default_server_url(),
         }
     }
 }

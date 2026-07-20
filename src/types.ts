@@ -41,12 +41,23 @@ export interface Note {
   updatedAt: string;
 }
 
+export type GlassLevel = "solid" | "medium" | "clear";
+
 export interface AppSettings {
   defaultColor: NoteColor;
   autostart: boolean;
   hubPinned: boolean;
   remindersEnabled: boolean;
   dailyReminderTime: string; // "HH:mm"
+  glassLevel: GlassLevel;
+  lastBriefingDate: string; // "YYYY-MM-DD" of the last shown daily briefing
+  serverUrl: string; // base URL of the account-sync server
+}
+
+/** Record of a deleted note, kept so sync can propagate deletions. */
+export interface Tombstone {
+  id: string;
+  deletedAt: string; // ISO
 }
 
 export interface FocusSession {

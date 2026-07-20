@@ -64,6 +64,19 @@ impl NoteStore {
         Ok(updated)
     }
 
+    /// Lock, apply `mutate` to the entire note list, persist once.
+    /// Used by sync merges that touch several notes in one transaction.
+    /// Unlike [`NoteStore::update`], `updated_at` is NOT bumped — sync must
+    /// preserve the timestamps it received.
+    pub fn mutate_all<F>(&self, mutate: F) -> Result<(), String>
+    where
+        F: FnOnce(&mut Vec<Note>),
+    {
+        let mut notes = self.lock()?;
+        mutate(&mut notes);
+        self.persist(&notes)
+    }
+
     /// Remove a note and persist.
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let mut notes = self.lock()?;

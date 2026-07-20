@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { addFocusSession, sendNotification } from "../../api";
+import { useMemo, useState } from "react";
 import type { Note, TodoItem } from "../../types";
-import { ArrowLeftIcon } from "../icons";
+import { ArrowLeftIcon, PinIcon } from "../icons";
+import type { FocusSessionApi } from "./useFocusSession";
+import { formatClock } from "./useFocusSession";
 
 interface FocusScreenProps {
   notes: Note[];
+  /** Lifted session state machine (lives in HubApp — survives unmount). */
+  session: FocusSessionApi;
   onBack: () => void;
-  /** Called after a session is persisted so the parent can refresh totals. */
-  onSessionLogged: () => void;
+  /** Pin the hub as compact widget — the session keeps running. */
+  onPin: () => void;
   onMarkTodoDone: (noteId: string, todoId: string) => void;
 }
-
-type Phase = "idle" | "running" | "paused" | "done";
 
 interface TaskEntry {
   note: Note;
@@ -23,35 +24,17 @@ const DURATION_CHOICES = [15, 25, 45, 60];
 const RING_RADIUS = 88;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-function formatClock(totalSec: number): string {
-  const sec = Math.max(0, totalSec);
-  return `${pad2(Math.floor(sec / 60))}:${pad2(sec % 60)}`;
-}
-
 export default function FocusScreen({
   notes,
+  session,
   onBack,
-  onSessionLogged,
+  onPin,
   onMarkTodoDone,
 }: FocusScreenProps) {
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [durationMin, setDurationMin] = useState(25);
+  const { phase } = session;
+  const [durationChoice, setDurationChoice] = useState(25);
   const [taskKey, setTaskKey] = useState("");
   const [markedDone, setMarkedDone] = useState(false);
-
-  // Timing — Date.now based, never relies on tick counts.
-  const [startAt, setStartAt] = useState<number | null>(null);
-  const [pausedMs, setPausedMs] = useState(0);
-  const [pauseStartAt, setPauseStartAt] = useState<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  /** Task snapshotted at "Bắt đầu" — immune to list refreshes mid-session. */
-  const sessionTaskRef = useRef<TaskEntry | null>(null);
-  const finishedRef = useRef(false);
 
   const options = useMemo<TaskEntry[]>(
     () =>
@@ -66,121 +49,46 @@ export default function FocusScreen({
   const selected =
     options.find((o) => `${o.note.id}|${o.todo.id}` === taskKey) ?? null;
 
-  const totalMs = durationMin * 60_000;
-
-  const elapsedMs = (() => {
-    if (startAt === null) return 0;
-    const end = pauseStartAt ?? nowMs;
-    return Math.max(0, end - startAt - pausedMs);
-  })();
-
+  const durationMin = phase === "idle" ? durationChoice : session.durationMin;
   const remainingSec =
-    phase === "idle"
-      ? durationMin * 60
-      : Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
-
-  const fraction =
-    phase === "idle" ? 1 : Math.max(0, Math.min(1, 1 - elapsedMs / totalMs));
-
-  // Tick while running.
-  useEffect(() => {
-    if (phase !== "running") return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [phase]);
-
-  // Natural completion.
-  useEffect(() => {
-    if (phase !== "running" || finishedRef.current) return;
-    if (elapsedMs < totalMs) return;
-    finishedRef.current = true;
-    setPhase("done");
-
-    const task = sessionTaskRef.current;
-    const title = task?.todo.title ?? "";
-    sendNotification(
-      "Hoàn thành phiên tập trung",
-      `${durationMin} phút${title ? ` · ${title}` : ""}`
-    ).catch((err) => console.error("sendNotification failed:", err));
-
-    addFocusSession({
-      id: crypto.randomUUID(),
-      todoId: task?.todo.id ?? null,
-      noteId: task?.note.id ?? null,
-      todoTitle: title,
-      startedAt: new Date(startAt ?? Date.now()).toISOString(),
-      durationSec: durationMin * 60,
-      completed: true,
-    })
-      .catch((err) => console.error("addFocusSession failed:", err))
-      .finally(onSessionLogged);
-  }, [phase, elapsedMs, totalMs, durationMin, startAt, onSessionLogged]);
+    phase === "idle" ? durationChoice * 60 : session.remainingSec;
+  const fraction = phase === "idle" ? 1 : session.fraction;
 
   const handleStart = () => {
-    sessionTaskRef.current = selected;
-    finishedRef.current = false;
     setMarkedDone(false);
-    setStartAt(Date.now());
-    setPausedMs(0);
-    setPauseStartAt(null);
-    setNowMs(Date.now());
-    setPhase("running");
+    session.start(
+      selected
+        ? {
+            noteId: selected.note.id,
+            todoId: selected.todo.id,
+            title: selected.todo.title,
+          }
+        : null,
+      durationChoice
+    );
   };
 
-  const handlePause = () => {
-    setPauseStartAt(Date.now());
-    setPhase("paused");
-  };
-
-  const handleResume = () => {
-    if (pauseStartAt !== null) {
-      setPausedMs((p) => p + (Date.now() - pauseStartAt));
-    }
-    setPauseStartAt(null);
-    setNowMs(Date.now());
-    setPhase("running");
-  };
-
-  /** "Kết thúc" / back while running: log if >= 60s elapsed, then leave. */
+  /** "Kết thúc": log if >= 60s elapsed (incomplete), then leave. */
   const handleStopEarly = () => {
-    finishedRef.current = true;
-    const elapsedSec = Math.floor(elapsedMs / 1000);
-    if (elapsedSec >= 60) {
-      const task = sessionTaskRef.current;
-      addFocusSession({
-        id: crypto.randomUUID(),
-        todoId: task?.todo.id ?? null,
-        noteId: task?.note.id ?? null,
-        todoTitle: task?.todo.title ?? "",
-        startedAt: new Date(startAt ?? Date.now()).toISOString(),
-        durationSec: elapsedSec,
-        completed: false,
-      })
-        .catch((err) => console.error("addFocusSession failed:", err))
-        .finally(onSessionLogged);
-    }
-    onBack();
-  };
-
-  const handleBack = () => {
-    if (phase === "running" || phase === "paused") {
-      handleStopEarly();
-      return;
-    }
+    session.stopEarly();
     onBack();
   };
 
   const handleNewSession = () => {
-    finishedRef.current = false;
-    sessionTaskRef.current = null;
     setMarkedDone(false);
-    setStartAt(null);
-    setPausedMs(0);
-    setPauseStartAt(null);
-    setPhase("idle");
+    session.reset();
   };
 
-  const doneTask = sessionTaskRef.current;
+  const handleClose = () => {
+    session.reset();
+    onBack();
+  };
+
+  const sessionTask = session.task;
+  const sessionTaskKey = sessionTask
+    ? `${sessionTask.noteId}|${sessionTask.todoId}`
+    : "";
+  const doneTask = sessionTask;
 
   return (
     <div className="focus-screen">
@@ -188,7 +96,7 @@ export default function FocusScreen({
         <button
           type="button"
           className="header-btn"
-          onClick={handleBack}
+          onClick={onBack}
           title="Quay lại"
           aria-label="Quay lại"
         >
@@ -196,6 +104,15 @@ export default function FocusScreen({
         </button>
         <span className="focus-header-title">Tập trung</span>
         <span className="focus-header-spacer" aria-hidden />
+        <button
+          type="button"
+          className="header-btn"
+          onClick={onPin}
+          title="Ghim thu nhỏ (phiên tiếp tục chạy)"
+          aria-label="Ghim thu nhỏ"
+        >
+          <PinIcon width={14} height={14} />
+        </button>
       </div>
 
       <div className="focus-body">
@@ -205,10 +122,10 @@ export default function FocusScreen({
               🎉
             </div>
             <div className="focus-done-title">
-              Xong phiên {durationMin} phút
+              Xong phiên {session.durationMin} phút
             </div>
             {doneTask && (
-              <div className="focus-done-task">{doneTask.todo.title}</div>
+              <div className="focus-done-task">{doneTask.title}</div>
             )}
             <div className="focus-done-actions">
               {doneTask && !markedDone && (
@@ -216,7 +133,7 @@ export default function FocusScreen({
                   type="button"
                   className="focus-btn focus-btn--primary"
                   onClick={() => {
-                    onMarkTodoDone(doneTask.note.id, doneTask.todo.id);
+                    onMarkTodoDone(doneTask.noteId, doneTask.todoId);
                     setMarkedDone(true);
                   }}
                 >
@@ -233,7 +150,7 @@ export default function FocusScreen({
               >
                 Phiên mới
               </button>
-              <button type="button" className="focus-btn" onClick={onBack}>
+              <button type="button" className="focus-btn" onClick={handleClose}>
                 Đóng
               </button>
             </div>
@@ -242,7 +159,7 @@ export default function FocusScreen({
           <>
             <select
               className="focus-select"
-              value={taskKey}
+              value={phase === "idle" ? taskKey : sessionTaskKey}
               onChange={(e) => setTaskKey(e.target.value)}
               disabled={phase !== "idle"}
               aria-label="Chọn việc để tập trung"
@@ -253,6 +170,13 @@ export default function FocusScreen({
                   {(note.title || "Ghi chú chưa đặt tên") + " · " + todo.title}
                 </option>
               ))}
+              {phase !== "idle" &&
+                sessionTask !== null &&
+                !options.some(
+                  (o) => `${o.note.id}|${o.todo.id}` === sessionTaskKey
+                ) && (
+                  <option value={sessionTaskKey}>{sessionTask.title}</option>
+                )}
             </select>
 
             <div className="focus-chips" role="radiogroup" aria-label="Thời lượng">
@@ -266,7 +190,7 @@ export default function FocusScreen({
                     durationMin === min ? "focus-chip--active" : ""
                   }`}
                   disabled={phase !== "idle"}
-                  onClick={() => setDurationMin(min)}
+                  onClick={() => setDurationChoice(min)}
                 >
                   {min} phút
                 </button>
@@ -312,7 +236,7 @@ export default function FocusScreen({
                 <button
                   type="button"
                   className="focus-btn"
-                  onClick={handlePause}
+                  onClick={session.pause}
                 >
                   Tạm dừng
                 </button>
@@ -321,7 +245,7 @@ export default function FocusScreen({
                 <button
                   type="button"
                   className="focus-btn focus-btn--primary"
-                  onClick={handleResume}
+                  onClick={session.resume}
                 >
                   Tiếp tục
                 </button>

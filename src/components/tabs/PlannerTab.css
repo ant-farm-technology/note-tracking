@@ -386,6 +386,12 @@
   border-bottom: none;
 }
 
+/* Reveal the shared quick-complete "✓" (styles.css) on planner row hover */
+.plnr-event:hover .todo-complete-ghost,
+.plnr-due-row:hover .todo-complete-ghost {
+  opacity: 1;
+}
+
 .plnr-due-title {
   flex: 1;
   min-width: 0;

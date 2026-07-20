@@ -6,6 +6,7 @@ import type {
   Note,
   NoteColor,
   TodoItem,
+  Tombstone,
 } from "./types";
 
 export function listNotes(): Promise<Note[]> {
@@ -90,6 +91,30 @@ export function listFocusSessions(): Promise<FocusSession[]> {
 
 export function sendNotification(title: string, body: string): Promise<void> {
   return invoke("send_notification", { title, body });
+}
+
+// ---- Account sync ----
+
+export function listTombstones(): Promise<Tombstone[]> {
+  return invoke("list_tombstones");
+}
+
+/** Merge a pulled sync snapshot into the local stores (last-write-wins). */
+export function applySync(notes: Note[], deleted: Tombstone[]): Promise<void> {
+  return invoke("apply_sync", { notes, deleted });
+}
+
+/** Prune tombstones the sync server has acknowledged. */
+export function clearSyncedTombstones(ids: string[]): Promise<void> {
+  return invoke("clear_synced_tombstones", { ids });
+}
+
+/**
+ * Wipe all local notes + tombstones (persisted empty) and close every
+ * floating note window. Used when signing into a different account.
+ */
+export function resetLocalData(): Promise<void> {
+  return invoke("reset_local_data");
 }
 
 /**

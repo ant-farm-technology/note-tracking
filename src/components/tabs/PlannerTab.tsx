@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import type { Note, NoteColor, TodoItem, TodoPriority, TodoStatus } from "../../types";
 import { ACCENTS } from "../../colors";
+import { toggleActive } from "../../todos";
+import ConfirmDialog from "../ConfirmDialog";
+import { CheckIcon } from "../icons";
 import "./PlannerTab.css";
 
 const WEEKDAY_HEADERS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
@@ -15,12 +18,6 @@ const WEEKDAY_NAMES = [
   "Thứ Sáu",
   "Thứ Bảy",
 ];
-
-const NEXT_STATUS: Record<TodoStatus, TodoStatus> = {
-  todo: "doing",
-  doing: "done",
-  done: "todo",
-};
 
 const STATUS_LABELS: Record<TodoStatus, string> = {
   todo: "Chưa làm",
@@ -166,6 +163,11 @@ export function PlannerTab({
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [selectedDate, setSelectedDate] = useState(today);
+  /** Pending confirmation: complete (quick ✓) or reopen (done circle). */
+  const [confirm, setConfirm] = useState<{
+    entry: DueEntry;
+    kind: "complete" | "reopen";
+  } | null>(null);
 
   /** Every todo with a dueDate, grouped by "YYYY-MM-DD". */
   const dueByDate = useMemo(() => {
@@ -220,12 +222,40 @@ export function PlannerTab({
     setViewMonth(d.getMonth());
   }
 
-  function cycleStatus(entry: DueEntry) {
+  function patchStatus(entry: DueEntry, status: TodoStatus) {
     onUpdateTodo(entry.noteId, {
       ...entry.todo,
-      status: NEXT_STATUS[entry.todo.status],
+      status,
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  /** Status circle: todo ↔ doing only; done opens the reopen confirm. */
+  function handleStatusClick(entry: DueEntry) {
+    if (entry.todo.status === "done") {
+      setConfirm({ entry, kind: "reopen" });
+    } else {
+      patchStatus(entry, toggleActive(entry.todo.status));
+    }
+  }
+
+  /** Small hover "✓" that completes a row through the confirm dialog. */
+  function renderCompleteGhost(entry: DueEntry) {
+    if (entry.todo.status === "done") return null;
+    return (
+      <button
+        type="button"
+        className="todo-complete-ghost"
+        onClick={(e) => {
+          e.stopPropagation();
+          setConfirm({ entry, kind: "complete" });
+        }}
+        title="Đánh dấu hoàn thành"
+        aria-label="Đánh dấu hoàn thành"
+      >
+        <CheckIcon width={12} height={12} strokeWidth={2.5} />
+      </button>
+    );
   }
 
   /** Calendar dot color: red when high priority or overdue-undone, else note accent. */
@@ -356,9 +386,10 @@ export function PlannerTab({
                     ) : null}
                   </div>
                 </div>
+                {renderCompleteGhost(entry)}
                 <StatusButton
                   status={entry.todo.status}
-                  onClick={() => cycleStatus(entry)}
+                  onClick={() => handleStatusClick(entry)}
                 />
               </article>
             );
@@ -390,7 +421,7 @@ export function PlannerTab({
               <div key={entry.todo.id} className="plnr-due-row">
                 <StatusButton
                   status={entry.todo.status}
-                  onClick={() => cycleStatus(entry)}
+                  onClick={() => handleStatusClick(entry)}
                 />
                 <span className="plnr-due-title">{entry.todo.title}</span>
                 {dueTime ? <TimeChip time={dueTime} overdue={overdue} /> : null}
@@ -402,6 +433,7 @@ export function PlannerTab({
                 >
                   {shortDate(due)}
                 </span>
+                {renderCompleteGhost(entry)}
               </div>
             );
           })}
@@ -409,6 +441,27 @@ export function PlannerTab({
             <div className="plnr-due-more">+{hiddenDue} việc khác</div>
           )}
         </div>
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm.kind === "complete"
+              ? "Đánh dấu hoàn thành?"
+              : "Mở lại việc này?"
+          }
+          detail={confirm.entry.todo.title || "(Chưa có tiêu đề)"}
+          confirmLabel={confirm.kind === "complete" ? "Hoàn thành" : "Mở lại"}
+          confirmTone={confirm.kind === "complete" ? "success" : "accent"}
+          onConfirm={() => {
+            patchStatus(
+              confirm.entry,
+              confirm.kind === "complete" ? "done" : "todo"
+            );
+            setConfirm(null);
+          }}
+          onCancel={() => setConfirm(null)}
+        />
       )}
     </div>
   );

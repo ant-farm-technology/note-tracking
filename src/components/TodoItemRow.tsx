@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { smoothScrollToCard } from "../scroll";
+import { toggleActive } from "../todos";
 import type { TodoItem } from "../types";
+import Collapsible from "./Collapsible";
+import ConfirmDialog from "./ConfirmDialog";
 import { CheckIcon } from "./icons";
 import TodoEditor from "./TodoEditor";
 
 interface TodoItemRowProps {
   todo: TodoItem;
-  onCycleStatus: () => void;
   onChange: (patch: Partial<TodoItem>) => void;
   onRemove: () => void;
 }
@@ -25,8 +28,8 @@ function formatDayMonth(isoDate: string): string {
 
 const STATUS_TITLES: Record<TodoItem["status"], string> = {
   todo: "Chưa làm — bấm để chuyển sang Đang làm",
-  doing: "Đang làm — bấm để chuyển sang Đã xong",
-  done: "Đã xong — bấm để chuyển về Chưa làm",
+  doing: "Đang làm — bấm để chuyển về Chưa làm",
+  done: "Đã xong — bấm để mở lại",
 };
 
 const PRIORITY_TITLES: Record<TodoItem["priority"], string> = {
@@ -57,16 +60,27 @@ function DueBadge({ todo }: { todo: TodoItem }) {
 
 export default function TodoItemRow({
   todo,
-  onCycleStatus,
   onChange,
   onRemove,
 }: TodoItemRowProps) {
   const [expanded, setExpanded] = useState(false);
+  const [confirm, setConfirm] = useState<"complete" | "reopen" | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  // After expanding, scroll the card so its title lands at the top.
+  // smoothScrollToCard waits for the editor's layout to settle first.
+  useEffect(() => {
+    if (!expanded) return;
+    const card = cardRef.current;
+    if (!card) return;
+    return smoothScrollToCard(card);
+  }, [expanded]);
 
   const done = todo.status === "done";
 
   return (
     <div
+      ref={cardRef}
       className={`todo-card ${done ? "todo-card--done" : ""} ${
         expanded ? "todo-card--expanded" : ""
       }`}
@@ -82,7 +96,8 @@ export default function TodoItemRow({
           className={`status-ctrl status-ctrl--${todo.status}`}
           onClick={(e) => {
             e.stopPropagation();
-            onCycleStatus();
+            if (done) setConfirm("reopen");
+            else onChange({ status: toggleActive(todo.status) });
           }}
           title={STATUS_TITLES[todo.status]}
           aria-label={STATUS_TITLES[todo.status]}
@@ -103,14 +118,45 @@ export default function TodoItemRow({
           />
           <DueBadge todo={todo} />
         </span>
+
+        {!done && (
+          <button
+            type="button"
+            className="todo-complete-ghost"
+            onClick={(e) => {
+              e.stopPropagation();
+              setConfirm("complete");
+            }}
+            title="Đánh dấu hoàn thành"
+            aria-label="Đánh dấu hoàn thành"
+          >
+            <CheckIcon width={12} height={12} strokeWidth={2.5} />
+          </button>
+        )}
       </div>
 
-      {expanded && (
+      <Collapsible open={expanded}>
         <TodoEditor
           todo={todo}
           onChange={onChange}
           onRemove={onRemove}
           onClose={() => setExpanded(false)}
+        />
+      </Collapsible>
+
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm === "complete" ? "Đánh dấu hoàn thành?" : "Mở lại việc này?"
+          }
+          detail={todo.title || "(Chưa có tiêu đề)"}
+          confirmLabel={confirm === "complete" ? "Hoàn thành" : "Mở lại"}
+          confirmTone={confirm === "complete" ? "success" : "accent"}
+          onConfirm={() => {
+            setConfirm(null);
+            onChange({ status: confirm === "complete" ? "done" : "todo" });
+          }}
+          onCancel={() => setConfirm(null)}
         />
       )}
     </div>

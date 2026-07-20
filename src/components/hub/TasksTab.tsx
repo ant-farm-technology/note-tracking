@@ -1,8 +1,14 @@
-import { useMemo, useState, type RefObject } from "react";
-import { STATUS_CYCLE } from "../../todos";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ACCENTS } from "../../colors";
+import { smoothScrollToCard } from "../../scroll";
+import { toggleActive } from "../../todos";
 import type { Note, TodoItem, TodoPriority } from "../../types";
+import Collapsible from "../Collapsible";
+import ConfirmDialog from "../ConfirmDialog";
 import TodoEditor from "../TodoEditor";
 import { CheckCircleIcon, CheckIcon } from "../icons";
+import NoteSelect from "./NoteSelect";
+import { formatClock } from "./useFocusSession";
 
 interface TasksTabProps {
   notes: Note[];
@@ -14,7 +20,12 @@ interface TasksTabProps {
   onQuickAdd: (noteId: string | null, title: string) => void;
   /** Total seconds focused today (sum of today's FocusSession durations). */
   focusTodaySec: number;
+  /** Remaining seconds of a live (running/paused) focus session, else null. */
+  focusRemainingSec: number | null;
   onOpenFocus: () => void;
+  /** One-shot request: expand this todo, scroll it to top, then report done. */
+  focusTodoId: string | null;
+  onFocusTodoHandled: () => void;
 }
 
 /** "Xh Ym hôm nay" from a seconds total. */
@@ -50,20 +61,67 @@ const PRIORITY_PILLS: Record<TodoPriority, { label: string; cls: string }> = {
   low: { label: "THẤP", cls: "pill--low" },
 };
 
+interface Group {
+  key: string;
+  label: string;
+  danger?: boolean;
+  items: Entry[];
+}
+
+/** Split undone entries into the due-date groups, in display order. */
+function buildGroups(entries: Entry[], today: string): Group[] {
+  const pending = entries.filter((e) => e.todo.status !== "done");
+  return [
+    {
+      key: "overdue",
+      label: "Quá hạn",
+      danger: true,
+      items: pending.filter(
+        (e) => e.todo.dueDate !== null && e.todo.dueDate < today
+      ),
+    },
+    {
+      key: "today",
+      label: "Hôm nay",
+      items: pending.filter((e) => e.todo.dueDate === today),
+    },
+    {
+      key: "upcoming",
+      label: "Sắp tới",
+      items: pending.filter(
+        (e) => e.todo.dueDate !== null && e.todo.dueDate > today
+      ),
+    },
+    {
+      key: "nodue",
+      label: "Không có hạn",
+      items: pending.filter((e) => e.todo.dueDate === null),
+    },
+  ];
+}
+
+/** Default (collapsed) view: max 6 undone entries in group-priority order. */
+function buildPreview(groups: Group[]): Entry[] {
+  return groups.flatMap((g) => g.items).slice(0, 6);
+}
+
 function TaskCard({
   entry,
   today,
   expanded,
   onToggleExpanded,
   onMutateTodos,
+  cardRef,
 }: {
   entry: Entry;
   today: string;
   expanded: boolean;
   onToggleExpanded: (expanded: boolean) => void;
   onMutateTodos: TasksTabProps["onMutateTodos"];
+  cardRef: (el: HTMLDivElement | null) => void;
 }) {
   const { note, todo } = entry;
+  const [confirm, setConfirm] = useState<"complete" | "reopen" | null>(null);
   const done = todo.status === "done";
   const overdue = !done && todo.dueDate !== null && todo.dueDate < today;
   const pill = PRIORITY_PILLS[todo.priority];
@@ -85,6 +143,7 @@ function TaskCard({
 
   return (
     <div
+      ref={cardRef}
       className={`todo-card ${done ? "todo-card--done" : ""} ${
         expanded ? "todo-card--expanded" : ""
       }`}
@@ -100,10 +159,11 @@ function TaskCard({
           className={`status-ctrl status-ctrl--${todo.status}`}
           onClick={(e) => {
             e.stopPropagation();
-            patch({ status: STATUS_CYCLE[todo.status] });
+            if (done) setConfirm("reopen");
+            else patch({ status: toggleActive(todo.status) });
           }}
-          title="Đổi trạng thái"
-          aria-label="Đổi trạng thái"
+          title={done ? "Đã xong — bấm để mở lại" : "Đổi trạng thái"}
+          aria-label={done ? "Đã xong — bấm để mở lại" : "Đổi trạng thái"}
         >
           {todo.status === "done" && (
             <CheckIcon width={11} height={11} strokeWidth={2.5} />
@@ -129,14 +189,45 @@ function TaskCard({
             {firstTag && <span className="task-tag">#{firstTag}</span>}
           </div>
         </div>
+
+        {!done && (
+          <button
+            type="button"
+            className="todo-complete-ghost"
+            onClick={(e) => {
+              e.stopPropagation();
+              setConfirm("complete");
+            }}
+            title="Đánh dấu hoàn thành"
+            aria-label="Đánh dấu hoàn thành"
+          >
+            <CheckIcon width={12} height={12} strokeWidth={2.5} />
+          </button>
+        )}
       </div>
 
-      {expanded && (
+      <Collapsible open={expanded}>
         <TodoEditor
           todo={todo}
           onChange={patch}
           onRemove={remove}
           onClose={() => onToggleExpanded(false)}
+        />
+      </Collapsible>
+
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm === "complete" ? "Đánh dấu hoàn thành?" : "Mở lại việc này?"
+          }
+          detail={todo.title || "(Chưa có tiêu đề)"}
+          confirmLabel={confirm === "complete" ? "Hoàn thành" : "Mở lại"}
+          confirmTone={confirm === "complete" ? "success" : "accent"}
+          onConfirm={() => {
+            setConfirm(null);
+            patch({ status: confirm === "complete" ? "done" : "todo" });
+          }}
+          onCancel={() => setConfirm(null)}
         />
       )}
     </div>
@@ -149,53 +240,95 @@ export default function TasksTab({
   onMutateTodos,
   onQuickAdd,
   focusTodaySec,
+  focusRemainingSec,
   onOpenFocus,
+  focusTodoId,
+  onFocusTodoHandled,
 }: TasksTabProps) {
   const today = todayKey();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [addText, setAddText] = useState("");
-  const [targetNoteId, setTargetNoteId] = useState<string>("");
+  /** Note filter for the list + quick-add target ("all" = no filter). */
+  const [filterNoteId, setFilterNoteId] = useState<string>("all");
+  /** Rendered card DOM nodes by todo id (for scroll-on-expand). */
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
 
-  const entries = useMemo<Entry[]>(
+  const allEntries = useMemo<Entry[]>(
     () => notes.flatMap((note) => note.todos.map((todo) => ({ note, todo }))),
     [notes]
   );
 
-  const totalCount = entries.length;
-  const doneEntries = entries.filter((e) => e.todo.status === "done");
-  const doneCount = doneEntries.length;
-  const highPending = entries.filter(
+  // The filtered note, or null when "all" / the note no longer exists.
+  const filterNote =
+    filterNoteId !== "all"
+      ? notes.find((n) => n.id === filterNoteId) ?? null
+      : null;
+
+  // If the filtered note gets deleted, fall back to "all" (filterNote above
+  // already guards the in-between render).
+  useEffect(() => {
+    if (filterNoteId !== "all" && !notes.some((n) => n.id === filterNoteId)) {
+      setFilterNoteId("all");
+    }
+  }, [notes, filterNoteId]);
+
+  // Stat cards stay GLOBAL (they're the "Tổng quan") — never filtered.
+  const totalCount = allEntries.length;
+  const doneCount = allEntries.filter((e) => e.todo.status === "done").length;
+  const highPending = allEntries.filter(
     (e) => e.todo.priority === "high" && e.todo.status !== "done"
   ).length;
 
+  // Everything below (groups, preview, done section) honors the filter.
+  const entries = filterNote
+    ? allEntries.filter((e) => e.note.id === filterNote.id)
+    : allEntries;
+  const doneEntries = entries.filter((e) => e.todo.status === "done");
   const pending = entries.filter((e) => e.todo.status !== "done");
-  const overdue = pending.filter(
-    (e) => e.todo.dueDate !== null && e.todo.dueDate < today
-  );
-  const dueToday = pending.filter((e) => e.todo.dueDate === today);
-  const upcoming = pending.filter(
-    (e) => e.todo.dueDate !== null && e.todo.dueDate > today
-  );
-  const noDue = pending.filter((e) => e.todo.dueDate === null);
 
-  const groups: {
-    key: string;
-    label: string;
-    danger?: boolean;
-    items: Entry[];
-  }[] = [
-    { key: "overdue", label: "Quá hạn", danger: true, items: overdue },
-    { key: "today", label: "Hôm nay", items: dueToday },
-    { key: "upcoming", label: "Sắp tới", items: upcoming },
-    { key: "nodue", label: "Không có hạn", items: noDue },
-  ];
+  const groups = buildGroups(entries, today);
+  const preview = buildPreview(groups);
 
-  /** Default view: max 6 undone, in group-priority order. */
-  const preview = groups.flatMap((g) => g.items).slice(0, 6);
+  // Honor a one-shot "reveal this todo" request (e.g. from the daily
+  // briefing): expand it, switch to "Xem tất cả" if it's not in the default
+  // visible slice, then let the scroll effect below bring it to the top.
+  // If the note filter hides the target, drop back to "all" first.
+  useEffect(() => {
+    if (!focusTodoId) return;
+    const entry = allEntries.find((e) => e.todo.id === focusTodoId);
+    if (entry) {
+      const hiddenByFilter =
+        filterNote !== null && entry.note.id !== filterNote.id;
+      if (hiddenByFilter) setFilterNoteId("all");
+      if (entry.todo.status === "done") {
+        setShowDone(true);
+      } else {
+        // Check against the preview that will actually be on screen.
+        const visiblePreview = hiddenByFilter
+          ? buildPreview(buildGroups(allEntries, today))
+          : preview;
+        if (!visiblePreview.some((e) => e.todo.id === focusTodoId)) {
+          setShowAll(true);
+        }
+      }
+      setExpandedId(focusTodoId);
+    }
+    onFocusTodoHandled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusTodoId]);
 
-  // Default quick-add target = most recently updated note.
+  // After a row expands, scroll its card so the title lands at the top.
+  // smoothScrollToCard waits for the editor's layout to settle first.
+  useEffect(() => {
+    if (!expandedId) return;
+    const card = cardRefs.current.get(expandedId);
+    if (!card) return;
+    return smoothScrollToCard(card);
+  }, [expandedId]);
+
+  // Quick-add target: the filtered note, else the most recently updated one.
   const mostRecentNoteId = useMemo(() => {
     let best: Note | null = null;
     for (const n of notes) {
@@ -204,9 +337,7 @@ export default function TasksTab({
     return best?.id ?? "";
   }, [notes]);
 
-  const effectiveTarget = notes.some((n) => n.id === targetNoteId)
-    ? targetNoteId
-    : mostRecentNoteId;
+  const effectiveTarget = filterNote ? filterNote.id : mostRecentNoteId;
 
   const submitQuickAdd = () => {
     const title = addText.trim();
@@ -231,6 +362,10 @@ export default function TasksTab({
       expanded={expandedId === entry.todo.id}
       onToggleExpanded={(open) => setExpandedId(open ? entry.todo.id : null)}
       onMutateTodos={onMutateTodos}
+      cardRef={(el) => {
+        if (el) cardRefs.current.set(entry.todo.id, el);
+        else cardRefs.current.delete(entry.todo.id);
+      }}
     />
   );
 
@@ -283,7 +418,9 @@ export default function TasksTab({
             <span className="stat-body">
               <span className="stat-title">Chế độ tập trung</span>
               <span className="stat-sub">
-                {focusTodaySec > 0
+                {focusRemainingSec !== null
+                  ? `Đang tập trung — ${formatClock(focusRemainingSec)}`
+                  : focusTodaySec > 0
                   ? formatFocusToday(focusTodaySec)
                   : "Chưa có phiên nào hôm nay"}
               </span>
@@ -303,8 +440,34 @@ export default function TasksTab({
           </button>
         </div>
 
+        {filterNote && (
+          <button
+            type="button"
+            className="hub-filter-chip"
+            onClick={() => setFilterNoteId("all")}
+            title="Bỏ lọc — hiện tất cả ghi chú"
+            aria-label={`Đang lọc theo "${
+              filterNote.title || "Chưa đặt tên"
+            }" — bấm để bỏ lọc`}
+          >
+            <span
+              className="note-select-dot"
+              style={{ background: ACCENTS[filterNote.color].accent }}
+              aria-hidden
+            />
+            <span className="hub-filter-chip-title">
+              {filterNote.title || "Chưa đặt tên"}
+            </span>
+            <span className="hub-filter-chip-x" aria-hidden>
+              ✕
+            </span>
+          </button>
+        )}
+
         {pending.length === 0 && doneEntries.length === 0 && (
-          <div className="hub-tasks-empty">Chưa có việc nào</div>
+          <div className="hub-tasks-empty">
+            {filterNote ? "Ghi chú này chưa có việc nào" : "Chưa có việc nào"}
+          </div>
         )}
 
         {!showAll ? (
@@ -360,23 +523,13 @@ export default function TasksTab({
       </div>
 
       <div className="hub-quickadd">
-        <select
-          className="hub-quickadd-select"
-          value={effectiveTarget}
-          onChange={(e) => setTargetNoteId(e.target.value)}
-          aria-label="Chọn ghi chú"
+        <NoteSelect
+          notes={notes}
+          value={filterNote ? filterNote.id : "all"}
+          onChange={setFilterNoteId}
           disabled={notes.length === 0}
-        >
-          {notes.length === 0 ? (
-            <option value="">Ghi chú mới</option>
-          ) : (
-            notes.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.title || "Ghi chú chưa đặt tên"}
-              </option>
-            ))
-          )}
-        </select>
+          includeAll
+        />
         <input
           ref={quickAddRef}
           className="hub-quickadd-input"

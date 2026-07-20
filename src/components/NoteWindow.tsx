@@ -9,6 +9,7 @@ import {
   createNote,
   deleteNote,
   getNote,
+  getSettings,
   hideNoteWindow,
   saveBounds,
   setColor,
@@ -18,7 +19,9 @@ import {
   updateTodos,
 } from "../api";
 import { ACCENTS } from "../colors";
-import type { Note, NoteColor, TodoItem, TodoStatus } from "../types";
+import { glassClass, glassStyle } from "../glass";
+import type { GlassLevel, Note, NoteColor, TodoItem } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 import PaletteRow from "./PaletteRow";
 import TodoItemRow from "./TodoItemRow";
 import { PaletteIcon, PinIcon, PlusIcon, TrashIcon, XIcon } from "./icons";
@@ -28,12 +31,6 @@ interface NoteWindowProps {
 }
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-
-const STATUS_CYCLE: Record<TodoStatus, TodoStatus> = {
-  todo: "doing",
-  doing: "done",
-  done: "todo",
-};
 
 function newTodo(title: string): TodoItem {
   const now = new Date().toISOString();
@@ -63,6 +60,7 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [addText, setAddText] = useState("");
+  const [glassLevel, setGlassLevel] = useState<GlassLevel>("medium");
 
   const saveTimer = useRef<number | undefined>(undefined);
   const addInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +172,25 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
     return unsubscribe;
   }, [noteId]);
 
+  // --- Glass transparency: lightweight settings fetch + live refresh ---
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    const refresh = () => {
+      getSettings()
+        .then((s) => {
+          if (!disposed) setGlassLevel(s.glassLevel ?? "medium");
+        })
+        .catch((err) => console.error("getSettings failed:", err));
+    };
+    refresh();
+    const unsubscribe = subscribeNotesChanged(refresh);
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, []);
+
   // --- Header actions ---
   const handleCreate = () => {
     createNote(true).catch((err) => console.error("createNote failed:", err));
@@ -224,17 +241,6 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
     );
   };
 
-  // --- Dismiss delete confirmation with Escape ---
-  useEffect(() => {
-    if (!confirmOpen) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setConfirmOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmOpen]);
-
   // --- Todo actions ---
   const handlePatch = (id: string, patch: Partial<TodoItem>) => {
     mutateTodos((prev) =>
@@ -244,12 +250,6 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
           : t
       )
     );
-  };
-
-  const handleCycleStatus = (id: string) => {
-    const current = todos.find((t) => t.id === id);
-    if (!current) return;
-    handlePatch(id, { status: STATUS_CYCLE[current.status] });
   };
 
   const handleRemove = (id: string) => {
@@ -268,11 +268,12 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
 
   return (
     <div
-      className="note"
+      className={`note${glassClass(glassLevel)}`}
       style={
         {
           "--accent": accent.accent,
           "--accent-soft": accent.soft,
+          ...glassStyle(glassLevel),
         } as CSSProperties
       }
     >
@@ -363,7 +364,6 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
             <TodoItemRow
               key={todo.id}
               todo={todo}
-              onCycleStatus={() => handleCycleStatus(todo.id)}
               onChange={(patch) => handlePatch(todo.id, patch)}
               onRemove={() => handleRemove(todo.id)}
             />
@@ -386,37 +386,13 @@ export default function NoteWindow({ initialNote }: NoteWindowProps) {
       </div>
 
       {confirmOpen && (
-        <div
-          className="confirm-scrim"
-          onClick={() => setConfirmOpen(false)}
-          role="presentation"
-        >
-          <div
-            className="confirm-card"
-            role="alertdialog"
-            aria-label="Xoá ghi chú này?"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="confirm-text">Xoá ghi chú này?</div>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-btn confirm-btn--danger"
-                onClick={handleConfirmDelete}
-              >
-                Xoá
-              </button>
-              <button
-                type="button"
-                className="confirm-btn confirm-btn--neutral"
-                onClick={() => setConfirmOpen(false)}
-                autoFocus
-              >
-                Huỷ
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Xoá ghi chú này?"
+          confirmLabel="Xoá"
+          confirmTone="danger"
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setConfirmOpen(false)}
+        />
       )}
     </div>
   );

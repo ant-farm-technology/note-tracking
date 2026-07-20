@@ -3,8 +3,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::application::focus_store::FocusStore;
 use crate::application::settings_store::SettingsStore;
 use crate::application::store::NoteStore;
+use crate::application::tombstone_store::{Tombstone, TombstoneStore};
 use crate::domain::focus::FocusSession;
-use crate::domain::note::{Note, NoteColor, TodoItem};
+use crate::domain::note::{now_iso, Note, NoteColor, TodoItem};
 use crate::domain::settings::AppSettings;
 use crate::{notify, open_main_window, open_note_window as open_note_window_impl};
 
@@ -146,9 +147,16 @@ pub fn save_bounds(
 pub async fn delete_note(
     app: AppHandle,
     state: State<'_, NoteStore>,
+    tomb_state: State<'_, TombstoneStore>,
     id: String,
 ) -> Result<(), String> {
     state.remove(&id)?;
+
+    // Record a tombstone so account sync can propagate the deletion.
+    tomb_state.add(Tombstone {
+        id: id.clone(),
+        deleted_at: now_iso(),
+    })?;
 
     if let Some(window) = app.get_webview_window(&window_label(&id)) {
         // The app must never drop to zero windows (Tauri would exit), so if
@@ -212,23 +220,33 @@ pub fn set_settings(
     use tauri_plugin_autostart::ManagerExt;
 
     // Persist first so the rest of the settings survive an autostart failure.
+    let previous = settings_state.get();
     let saved = settings_state.set(settings)?;
 
-    let al = app.autolaunch();
-    let autostart_result = if saved.autostart {
-        al.enable()
-    } else {
-        al.disable()
-    };
+    // Only touch the autolaunch registration when the value actually changed,
+    // and never let its failure fail the save: an autostart problem must not
+    // break unrelated settings (reminders, glass level, ...).
+    if saved.autostart != previous.autostart {
+        let al = app.autolaunch();
+        let autostart_result = if saved.autostart {
+            al.enable()
+        } else {
+            al.disable()
+        };
+        if let Err(e) = autostart_result {
+            eprintln!(
+                "[settings] settings saved, but {} autostart failed: {e}",
+                if saved.autostart {
+                    "enabling"
+                } else {
+                    "disabling"
+                }
+            );
+        }
+    }
 
     emit_changed(&app);
-
-    match autostart_result {
-        Ok(()) => Ok(saved),
-        Err(e) => Err(format!(
-            "settings saved, but applying autostart failed: {e}"
-        )),
-    }
+    Ok(saved)
 }
 
 /// Pin/unpin the hub window: persist the preference and, if the hub is open,
@@ -270,6 +288,146 @@ pub async fn set_hub_pinned(
 pub fn send_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
     notify(&app, &title, &body);
     Ok(())
+}
+
+// ---- Account sync ----
+
+#[tauri::command]
+pub fn list_tombstones(state: State<'_, TombstoneStore>) -> Result<Vec<Tombstone>, String> {
+    Ok(state.list())
+}
+
+/// Merge a pulled sync snapshot into the local stores.
+///
+/// Conflict rule in both directions: last-write-wins by ISO-string
+/// comparison (`updatedAt` for edits, `deletedAt` for deletions).
+///
+/// Async because it may close floating windows of remotely deleted notes.
+#[tauri::command]
+pub async fn apply_sync(
+    app: AppHandle,
+    note_state: State<'_, NoteStore>,
+    tomb_state: State<'_, TombstoneStore>,
+    notes: Vec<Note>,
+    deleted: Vec<Tombstone>,
+) -> Result<(), String> {
+    let local_tombstones = tomb_state.list();
+    let local_notes = note_state.list();
+
+    // Incoming notes: keep only those not shadowed by a NEWER local
+    // tombstone. A note edited remotely after a local deletion resurrects —
+    // its (older) tombstone is dropped.
+    let mut to_upsert: Vec<Note> = Vec::new();
+    let mut resurrect_ids: Vec<String> = Vec::new();
+    for incoming in notes {
+        if let Some(t) = local_tombstones.iter().find(|t| t.id == incoming.id) {
+            if t.deleted_at >= incoming.updated_at {
+                continue; // local deletion is newer — it wins
+            }
+            resurrect_ids.push(incoming.id.clone());
+        }
+        to_upsert.push(incoming);
+    }
+
+    // Incoming tombstones: delete the local note only if the deletion is
+    // newer than the local copy; a newer local edit survives (and will be
+    // pushed on the next sync, winning server-side). Deletions that apply —
+    // or target notes we don't have — are recorded locally so they keep
+    // winning over stale data.
+    let mut delete_ids: Vec<String> = Vec::new();
+    let mut record_tombstones: Vec<Tombstone> = Vec::new();
+    for t in deleted {
+        match local_notes.iter().find(|n| n.id == t.id) {
+            Some(local) if local.updated_at >= t.deleted_at => {}
+            found => {
+                if found.is_some() {
+                    delete_ids.push(t.id.clone());
+                }
+                record_tombstones.push(t);
+            }
+        }
+    }
+
+    // Apply everything with one persist per store.
+    note_state.mutate_all(|list| {
+        list.retain(|n| !delete_ids.contains(&n.id));
+        for incoming in to_upsert {
+            match list.iter_mut().find(|n| n.id == incoming.id) {
+                Some(existing) => {
+                    if incoming.updated_at > existing.updated_at {
+                        *existing = incoming;
+                    }
+                }
+                None => list.push(incoming),
+            }
+        }
+    })?;
+
+    tomb_state.mutate_all(|list| {
+        list.retain(|t| !resurrect_ids.contains(&t.id));
+        for t in record_tombstones {
+            match list.iter_mut().find(|x| x.id == t.id) {
+                Some(existing) => {
+                    if t.deleted_at > existing.deleted_at {
+                        existing.deleted_at = t.deleted_at;
+                    }
+                }
+                None => list.push(t),
+            }
+        }
+    })?;
+
+    // Close floating windows of remotely deleted notes (best effort).
+    for id in &delete_ids {
+        if let Some(window) = app.get_webview_window(&window_label(id)) {
+            // Never drop to zero windows (Tauri would exit).
+            if app.webview_windows().len() <= 1 {
+                open_main_window(&app);
+            }
+            let _ = window.close();
+        }
+    }
+
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Wipe all local note data (notes + tombstones) and persist the empty
+/// stores. Used when signing into a DIFFERENT sync account, so one account's
+/// data never gets pushed into another.
+///
+/// Async because it touches windows (see `create_note`).
+#[tauri::command]
+pub async fn reset_local_data(
+    app: AppHandle,
+    note_state: State<'_, NoteStore>,
+    tomb_state: State<'_, TombstoneStore>,
+) -> Result<(), String> {
+    // Close every floating note window. The app must never drop to zero
+    // windows (Tauri would exit), so make sure the main hub exists first.
+    if app.get_webview_window("main").is_none() {
+        open_main_window(&app);
+    }
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("note-") {
+            let _ = window.close();
+        }
+    }
+
+    note_state.mutate_all(|list| list.clear())?;
+    tomb_state.mutate_all(|list| list.clear())?;
+
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Prune tombstones the sync server has acknowledged.
+#[tauri::command]
+pub fn clear_synced_tombstones(
+    tomb_state: State<'_, TombstoneStore>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    tomb_state.mutate_all(|list| list.retain(|t| !ids.contains(&t.id)))
 }
 
 #[tauri::command]

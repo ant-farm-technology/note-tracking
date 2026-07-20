@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type { AppSettings, NoteColor } from "../../types";
 import { ACCENTS } from "../../colors";
+import Collapsible from "../Collapsible";
 import "./SettingsTab.css";
 
 const COLOR_CHOICES: NoteColor[] = [
@@ -20,18 +22,246 @@ const COLOR_LABELS: Record<NoteColor, string> = {
   charcoal: "Xám",
 };
 
+const GLASS_LEVELS: {
+  value: AppSettings["glassLevel"];
+  label: string;
+  preview: string;
+}[] = [
+  { value: "solid", label: "Đặc", preview: "rgba(13, 15, 24, 0.88)" },
+  { value: "medium", label: "Vừa", preview: "rgba(13, 15, 24, 0.62)" },
+  { value: "clear", label: "Trong", preview: "rgba(13, 15, 24, 0.36)" },
+];
+
+/** "vừa xong" / "5 phút trước" / ... — or "chưa" when never synced. */
+function relativeTimeVi(iso: string | null): string {
+  if (!iso) return "chưa";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "chưa";
+  const diffMin = Math.floor((Date.now() - t) / 60_000);
+  if (diffMin < 1) return "vừa xong";
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const hours = Math.floor(diffMin / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  return `${Math.floor(hours / 24)} ngày trước`;
+}
+
+function CloudIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M17.5 19a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A3.75 3.75 0 0 0 6.75 19Z" />
+    </svg>
+  );
+}
+
+export interface SyncUiState {
+  email: string | null;
+  syncing: boolean;
+  lastSyncAt: string | null;
+  error: string | null;
+}
+
+/** "Tài khoản & Đồng bộ" card — login form or account row + manual sync. */
+function SyncCard({
+  settings,
+  sync,
+  onLogin,
+  onRegister,
+  onLogout,
+  onSyncNow,
+  onChange,
+}: {
+  settings: AppSettings;
+  sync: SyncUiState;
+  onLogin: (email: string, password: string) => Promise<void>;
+  onRegister: (email: string, password: string) => Promise<void>;
+  onLogout: () => void;
+  onSyncNow: () => void;
+  onChange: (patch: Partial<AppSettings>) => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
+
+  const canSubmit = !busy && email.trim() !== "" && password !== "";
+
+  const submit = async (action: "login" | "register") => {
+    if (!canSubmit) return;
+    setBusy(true);
+    try {
+      if (action === "login") await onLogin(email.trim(), password);
+      else await onRegister(email.trim(), password);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="stg-card stg-section stg-sync">
+      <div className="stg-card-head">
+        <span className="stg-card-icon" aria-hidden>
+          <CloudIcon />
+        </span>
+        <h2 className="stg-card-title">Tài khoản &amp; Đồng bộ</h2>
+      </div>
+
+      {sync.email ? (
+        <>
+          <div className="stg-sync-user">
+            <span className="stg-sync-dot" aria-hidden />
+            <span className="stg-sync-email" title={sync.email}>
+              {sync.email}
+            </span>
+            <button
+              type="button"
+              className="stg-ghost-btn"
+              onClick={onLogout}
+            >
+              Đăng xuất
+            </button>
+          </div>
+
+          <div className="stg-sync-last">
+            Đồng bộ lần cuối: {relativeTimeVi(sync.lastSyncAt)}
+          </div>
+
+          <button
+            type="button"
+            className="stg-accent-btn"
+            disabled={sync.syncing}
+            onClick={onSyncNow}
+          >
+            {sync.syncing ? (
+              <span className="stg-spinner" aria-hidden />
+            ) : (
+              <CloudIcon size={14} />
+            )}
+            {sync.syncing ? "Đang đồng bộ..." : "Đồng bộ ngay"}
+          </button>
+        </>
+      ) : (
+        <>
+          <input
+            type="email"
+            className="stg-input"
+            placeholder="Email"
+            aria-label="Email"
+            autoComplete="email"
+            value={email}
+            disabled={busy}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <input
+            type="password"
+            className="stg-input"
+            placeholder="Mật khẩu"
+            aria-label="Mật khẩu"
+            autoComplete="current-password"
+            value={password}
+            disabled={busy}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void submit("login");
+            }}
+          />
+
+          <div className="stg-btn-row">
+            <button
+              type="button"
+              className="stg-accent-btn"
+              disabled={!canSubmit}
+              onClick={() => void submit("login")}
+            >
+              {busy && <span className="stg-spinner" aria-hidden />}
+              Đăng nhập
+            </button>
+            <button
+              type="button"
+              className="stg-neutral-btn"
+              disabled={!canSubmit}
+              onClick={() => void submit("register")}
+            >
+              Đăng ký
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="stg-adv-toggle"
+            aria-expanded={serverOpen}
+            onClick={() => setServerOpen((o) => !o)}
+          >
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+              style={{
+                transform: serverOpen ? "rotate(90deg)" : undefined,
+                transition: "transform 0.15s ease",
+              }}
+            >
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+            Máy chủ
+          </button>
+          <Collapsible open={serverOpen}>
+            <input
+              type="url"
+              className="stg-input stg-input--muted"
+              placeholder="http://localhost:5199"
+              aria-label="Địa chỉ máy chủ"
+              value={settings.serverUrl}
+              onChange={(e) => onChange({ serverUrl: e.target.value })}
+            />
+          </Collapsible>
+        </>
+      )}
+
+      {sync.error && <div className="stg-sync-error">{sync.error}</div>}
+    </section>
+  );
+}
+
 export function SettingsTab({
   settings,
   notesCount,
   todosCount,
   doneCount,
+  sync,
+  onLogin,
+  onRegister,
+  onLogout,
+  onSyncNow,
   onChange,
+  onTestNotification,
 }: {
   settings: AppSettings;
   notesCount: number;
   todosCount: number;
   doneCount: number;
+  sync: SyncUiState;
+  onLogin: (email: string, password: string) => Promise<void>;
+  onRegister: (email: string, password: string) => Promise<void>;
+  onLogout: () => void;
+  onSyncNow: () => void;
   onChange: (patch: Partial<AppSettings>) => void;
+  onTestNotification: () => void;
 }) {
   const donePct =
     todosCount > 0 ? Math.round((doneCount / todosCount) * 100) : 0;
@@ -45,6 +275,17 @@ export function SettingsTab({
           Tuỳ chỉnh giao diện và hành vi của ứng dụng.
         </p>
       </header>
+
+      {/* ---- Account & sync card ---- */}
+      <SyncCard
+        settings={settings}
+        sync={sync}
+        onLogin={onLogin}
+        onRegister={onRegister}
+        onLogout={onLogout}
+        onSyncNow={onSyncNow}
+        onChange={onChange}
+      />
 
       {/* ---- Identity card ---- */}
       <section className="stg-card stg-identity">
@@ -165,6 +406,31 @@ export function SettingsTab({
           />
         </div>
 
+        <button
+          type="button"
+          className="stg-test-btn"
+          onClick={onTestNotification}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          </svg>
+          Gửi thông báo thử
+        </button>
+        <div className="stg-test-hint">
+          Không thấy thông báo? Kiểm tra cài đặt thông báo của Windows.
+        </div>
+
         <div className="stg-footnote">
           Thông báo qua trung tâm thông báo của Windows.
         </div>
@@ -191,6 +457,41 @@ export function SettingsTab({
                   aria-hidden
                 />
                 <span className="stg-tile-name">{COLOR_LABELS[color]}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="stg-glass-head">
+          <div className="stg-field-label stg-field-label--strong">
+            Độ trong suốt
+          </div>
+          <div className="stg-glass-desc">Mức kính mờ của cửa sổ.</div>
+        </div>
+        <div
+          className="stg-seg"
+          role="radiogroup"
+          aria-label="Độ trong suốt"
+        >
+          {GLASS_LEVELS.map((level) => {
+            const active = level.value === settings.glassLevel;
+            return (
+              <button
+                key={level.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={
+                  active ? "stg-seg-btn stg-seg-btn--active" : "stg-seg-btn"
+                }
+                onClick={() => onChange({ glassLevel: level.value })}
+              >
+                <span
+                  className="stg-seg-swatch"
+                  style={{ background: level.preview }}
+                  aria-hidden
+                />
+                {level.label}
               </button>
             );
           })}

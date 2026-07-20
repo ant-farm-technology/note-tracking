@@ -1,11 +1,24 @@
 import { useMemo, useState } from "react";
-import { STATUS_CYCLE } from "../../todos";
+import { toggleActive } from "../../todos";
 import type { Note, TodoItem } from "../../types";
+import ConfirmDialog from "../ConfirmDialog";
 import TodoEditor from "../TodoEditor";
-import { ArrowLeftIcon, CheckIcon, PinOffIcon, XIcon } from "../icons";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  PauseIcon,
+  PinOffIcon,
+  PlayIcon,
+  StopIcon,
+  XIcon,
+} from "../icons";
+import type { FocusSessionApi } from "./useFocusSession";
+import { formatClock } from "./useFocusSession";
 
 interface PinnedViewProps {
   notes: Note[];
+  /** Lifted focus session (lives in HubApp) — keeps running while pinned. */
+  focus: FocusSessionApi;
   onUnpin: () => void;
   onClose: () => void;
   onMutateTodos: (
@@ -37,6 +50,7 @@ function formatDayMonth(isoDate: string): string {
 
 export default function PinnedView({
   notes,
+  focus,
   onUnpin,
   onClose,
   onMutateTodos,
@@ -46,6 +60,12 @@ export default function PinnedView({
   const [selected, setSelected] = useState<{
     noteId: string;
     todoId: string;
+  } | null>(null);
+  /** Pending "Đánh dấu hoàn thành?" confirmation (quick ✓ on a row). */
+  const [confirm, setConfirm] = useState<{
+    noteId: string;
+    todoId: string;
+    title: string;
   } | null>(null);
   const [addText, setAddText] = useState("");
 
@@ -196,6 +216,69 @@ export default function PinnedView({
         </div>
       ) : (
         <>
+          {focus.phase !== "idle" && (
+            <div className="lg-card pinned-focus">
+              {focus.phase === "done" ? (
+                <>
+                  <span className="pinned-focus-done" aria-hidden>
+                    🎉
+                  </span>
+                  <span className="pinned-focus-title pinned-focus-title--done">
+                    Xong phiên
+                  </span>
+                  <button
+                    type="button"
+                    className="pinned-focus-btn"
+                    onClick={focus.reset}
+                    title="Đóng"
+                    aria-label="Đóng phiên tập trung"
+                  >
+                    <XIcon width={13} height={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="pinned-focus-time">
+                    {formatClock(focus.remainingSec)}
+                  </span>
+                  <span className="pinned-focus-title">
+                    {focus.task?.title || "Phiên tập trung"}
+                  </span>
+                  {focus.phase === "running" ? (
+                    <button
+                      type="button"
+                      className="pinned-focus-btn"
+                      onClick={focus.pause}
+                      title="Tạm dừng"
+                      aria-label="Tạm dừng"
+                    >
+                      <PauseIcon width={13} height={13} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pinned-focus-btn"
+                      onClick={focus.resume}
+                      title="Tiếp tục"
+                      aria-label="Tiếp tục"
+                    >
+                      <PlayIcon width={13} height={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="pinned-focus-btn pinned-focus-btn--danger"
+                    onClick={focus.stopEarly}
+                    title="Kết thúc"
+                    aria-label="Kết thúc phiên"
+                  >
+                    <StopIcon width={13} height={13} />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="pinned-list">
             {pending.length === 0 ? (
               <div className="pinned-empty">Không còn việc nào 🎉</div>
@@ -225,7 +308,7 @@ export default function PinnedView({
                             onClick={(e) => {
                               e.stopPropagation();
                               patchTodo(note.id, todo.id, {
-                                status: STATUS_CYCLE[todo.status],
+                                status: toggleActive(todo.status),
                               });
                             }}
                             title="Đổi trạng thái"
@@ -259,6 +342,26 @@ export default function PinnedView({
                               {todo.dueTime ? ` ${todo.dueTime}` : ""}
                             </span>
                           )}
+                          <button
+                            type="button"
+                            className="todo-complete-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirm({
+                                noteId: note.id,
+                                todoId: todo.id,
+                                title: todo.title,
+                              });
+                            }}
+                            title="Đánh dấu hoàn thành"
+                            aria-label="Đánh dấu hoàn thành"
+                          >
+                            <CheckIcon
+                              width={12}
+                              height={12}
+                              strokeWidth={2.5}
+                            />
+                          </button>
                         </div>
                       ))}
                     </section>
@@ -281,6 +384,20 @@ export default function PinnedView({
             />
           </div>
         </>
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title="Đánh dấu hoàn thành?"
+          detail={confirm.title || "(Chưa có tiêu đề)"}
+          confirmLabel="Hoàn thành"
+          confirmTone="success"
+          onConfirm={() => {
+            patchTodo(confirm.noteId, confirm.todoId, { status: "done" });
+            setConfirm(null);
+          }}
+          onCancel={() => setConfirm(null)}
+        />
       )}
     </div>
   );

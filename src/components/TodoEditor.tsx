@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TodoItem, TodoPriority } from "../types";
-import { XIcon } from "./icons";
+import ConfirmDialog from "./ConfirmDialog";
+import { CheckIcon, XIcon } from "./icons";
 
 interface TodoEditorProps {
   todo: TodoItem;
@@ -22,6 +23,7 @@ export default function TodoEditor({
   onClose,
 }: TodoEditorProps) {
   const [tagDraft, setTagDraft] = useState("");
+  const [confirmComplete, setConfirmComplete] = useState(false);
 
   const addTag = () => {
     const tag = tagDraft.trim();
@@ -153,10 +155,37 @@ export default function TodoEditor({
         <button type="button" className="editor-delete" onClick={onRemove}>
           Xoá việc
         </button>
-        <button type="button" className="editor-done" onClick={onClose}>
-          Xong
-        </button>
+        <div className="editor-footer-actions">
+          {todo.status !== "done" && (
+            <button
+              type="button"
+              className="editor-complete"
+              onClick={() => setConfirmComplete(true)}
+            >
+              <CheckIcon width={12} height={12} strokeWidth={2.5} />
+              Hoàn thành
+            </button>
+          )}
+          <button type="button" className="editor-done" onClick={onClose}>
+            Xong
+          </button>
+        </div>
       </div>
+
+      {confirmComplete && (
+        <ConfirmDialog
+          title="Đánh dấu hoàn thành?"
+          detail={todo.title || "(Chưa có tiêu đề)"}
+          confirmLabel="Hoàn thành"
+          confirmTone="success"
+          onConfirm={() => {
+            setConfirmComplete(false);
+            onChange({ status: "done" });
+            onClose();
+          }}
+          onCancel={() => setConfirmComplete(false)}
+        />
+      )}
     </div>
   );
 }

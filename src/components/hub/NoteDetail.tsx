@@ -7,8 +7,9 @@ import {
 } from "react";
 import { openNoteWindow } from "../../api";
 import { ACCENTS } from "../../colors";
-import { newTodo, STATUS_CYCLE } from "../../todos";
+import { newTodo } from "../../todos";
 import type { Note, NoteColor, TodoItem } from "../../types";
+import ConfirmDialog from "../ConfirmDialog";
 import PaletteRow from "../PaletteRow";
 import TodoItemRow from "../TodoItemRow";
 import {
@@ -195,16 +196,6 @@ export default function NoteDetail({
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [menuOpen]);
 
-  // --- Dismiss delete confirmation with Escape ---
-  useEffect(() => {
-    if (!confirmOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setConfirmOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmOpen]);
-
   // --- Todo handlers (same conventions as NoteWindow) ---
   const handlePatch = (id: string, patch: Partial<TodoItem>) => {
     onMutateTodos((prev) =>
@@ -214,12 +205,6 @@ export default function NoteDetail({
           : t
       )
     );
-  };
-
-  const handleCycleStatus = (id: string) => {
-    const current = note.todos.find((t) => t.id === id);
-    if (!current) return;
-    handlePatch(id, { status: STATUS_CYCLE[current.status] });
   };
 
   const handleRemove = (id: string) => {
@@ -408,7 +393,6 @@ export default function NoteDetail({
                 <TodoItemRow
                   key={todo.id}
                   todo={todo}
-                  onCycleStatus={() => handleCycleStatus(todo.id)}
                   onChange={(patch) => handlePatch(todo.id, patch)}
                   onRemove={() => handleRemove(todo.id)}
                 />
@@ -445,37 +429,13 @@ export default function NoteDetail({
       </div>
 
       {confirmOpen && (
-        <div
-          className="confirm-scrim"
-          onClick={() => setConfirmOpen(false)}
-          role="presentation"
-        >
-          <div
-            className="confirm-card"
-            role="alertdialog"
-            aria-label="Xoá ghi chú này?"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="confirm-text">Xoá ghi chú này?</div>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-btn confirm-btn--danger"
-                onClick={onDelete}
-              >
-                Xoá
-              </button>
-              <button
-                type="button"
-                className="confirm-btn confirm-btn--neutral"
-                onClick={() => setConfirmOpen(false)}
-                autoFocus
-              >
-                Huỷ
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Xoá ghi chú này?"
+          confirmLabel="Xoá"
+          confirmTone="danger"
+          onConfirm={onDelete}
+          onCancel={() => setConfirmOpen(false)}
+        />
       )}
     </div>
   );
