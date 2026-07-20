@@ -224,7 +224,7 @@ function SyncCard({
             <input
               type="url"
               className="stg-input stg-input--muted"
-              placeholder="http://localhost:5199"
+              placeholder="https://stickytodo.volcanion.vn"
               aria-label="Địa chỉ máy chủ"
               value={settings.serverUrl}
               onChange={(e) => onChange({ serverUrl: e.target.value })}

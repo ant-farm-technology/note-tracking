@@ -4,8 +4,14 @@ dist/
 src-tauri/target/
 src-tauri/gen/schemas/
 
+# Local Windows installers (built by `npm run tauri build`)
+/release/
+
 # Deploy / local secrets (never commit)
 .env
 server/.env
 **/.env
 !**/.env.example
+
+# Visual Studio
+server/.vs/

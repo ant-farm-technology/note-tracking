@@ -176,11 +176,17 @@ API container:
 
 Trong app (Settings / Login): điền **Server URL**, ví dụ:
 
-- Cùng máy LAN: `http://<IP-server>:5199`
-- Qua domain (nếu bạn reverse-proxy thêm): `https://api.example.com`
+- Cùng máy / LAN: `http://<IP-server>:5199`
+- Qua nginx + Cloudflare (ci-stack): `https://stickytodo.volcanion.vn`
 
 CORS mặc định cho phép origin Tauri / Vite. Thêm origin bằng biến
-`CORS_ALLOWED_ORIGINS` trong `.env` (phân tách `;`).
+`CORS_ALLOWED_ORIGINS` trong `.env` (phân tách `;`, **phải bọc dấu ngoặc kép**).
+
+Health check công khai (sau khi DNS + nginx):
+
+```bash
+curl -fsS https://stickytodo.volcanion.vn/health
+```
 
 ---
 

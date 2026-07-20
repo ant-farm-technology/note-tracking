@@ -47,7 +47,7 @@ fn default_glass_level() -> String {
 
 /// serde default for `server_url` (files written by older versions).
 fn default_server_url() -> String {
-    "http://localhost:5199".to_string()
+    "https://stickytodo.volcanion.vn".to_string()
 }
 
 impl Default for AppSettings {

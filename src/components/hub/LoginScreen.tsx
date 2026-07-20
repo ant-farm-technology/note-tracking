@@ -189,7 +189,7 @@ export default function LoginScreen({
             <input
               type="url"
               className="stg-input stg-input--muted"
-              placeholder="http://localhost:5199"
+              placeholder="https://stickytodo.volcanion.vn"
               aria-label="Địa chỉ máy chủ"
               value={serverUrl}
               onChange={(e) => onServerUrlChange(e.target.value)}
