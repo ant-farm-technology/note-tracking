@@ -48,9 +48,12 @@ pipeline {
             steps {
                 sh '''
                     set -e
+                    # Jenkins runs in Docker with a named volume for JENKINS_HOME.
+                    # Plain -v "$PWD":... is resolved on the Docker *host* and is empty.
+                    # --volumes-from shares the Jenkins container mounts instead.
                     docker run --rm \
-                      -v "$PWD":/workspace \
-                      -w /workspace \
+                      --volumes-from "$(hostname)" \
+                      -w "$PWD" \
                       node:20-bookworm \
                       bash -lc 'npm ci && npm run build'
                 '''
@@ -62,8 +65,8 @@ pipeline {
                 sh '''
                     set -e
                     docker run --rm \
-                      -v "$PWD":/workspace \
-                      -w /workspace \
+                      --volumes-from "$(hostname)" \
+                      -w "$PWD" \
                       mcr.microsoft.com/dotnet/sdk:10.0 \
                       bash -lc 'dotnet restore server/StickyTodo.sln && dotnet build server/StickyTodo.sln -c Release --no-restore'
                 '''

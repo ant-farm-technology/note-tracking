@@ -211,6 +211,7 @@ curl http://localhost:5199/health
 
 | Triệu chứng | Cách xử lý |
 |-------------|------------|
+| `npm ci` báo thiếu `package-lock.json` dù repo có file | Docker-in-Docker path mismatch: pipeline phải dùng `--volumes-from "$(hostname)"`, không mount `-v "$PWD":...` |
 | `docker: not found` trong job | Cài `docker.io` vào container Jenkins (mục 3) |
 | `unauthorized` khi push | Sai ID credential / mật khẩu `ci-jenkins` / thiếu quyền project |
 | Smoke fail, API log `password authentication failed` | Sửa `POSTGRES_PASSWORD` trong `/opt/stickytodo/.env`, `docker compose up -d` lại |
