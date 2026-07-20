@@ -178,8 +178,9 @@ pipeline {
 
     post {
         always {
-            sh 'docker image prune -af --filter "until=24h" || true'
-            cleanWs()
+            // Only dangling images — never prune -af (would delete Harbor / stack images)
+            sh 'docker image prune -f || true'
+            deleteDir()
         }
     }
 }
