@@ -134,17 +134,14 @@ pipeline {
                           echo "TAG=${BUILD_NUMBER}" >> .env
                         fi
 
-                        # Export for compose variable substitution
-                        set -a
-                        # shellcheck disable=SC1091
-                        . ./.env
-                        set +a
+                        # Do NOT `source` .env — values like CORS with ';' break the shell.
+                        # Pass env file to Compose and override image/tag for this build.
                         export STICKYTODO_IMAGE="${FULL_IMAGE}"
                         export TAG="${BUILD_NUMBER}"
 
-                        docker compose pull api
-                        docker compose up -d
-                        docker compose ps
+                        docker compose --env-file .env pull api
+                        docker compose --env-file .env up -d
+                        docker compose --env-file .env ps
                     '''
                 }
             }
@@ -157,15 +154,11 @@ pipeline {
             steps {
                 sh '''
                     set -e
-                    PORT=5199
-                    if [ -f "${DEPLOY_PATH}/.env" ]; then
-                      VAL=$(grep -E '^API_HOST_PORT=' "${DEPLOY_PATH}/.env" | cut -d= -f2- | tr -d '\\r' || true)
-                      if [ -n "$VAL" ]; then PORT="$VAL"; fi
-                    fi
-
+                    # Hit health from inside the API container (127.0.0.1 from Jenkins
+                    # container is not the host port publish).
                     for i in $(seq 1 15); do
-                      if curl -fsS "http://127.0.0.1:${PORT}/health" | grep -q healthy; then
-                        echo "Smoke OK on :${PORT}"
+                      if docker exec stickytodo-api curl -fsS http://127.0.0.1:8080/health | grep -q healthy; then
+                        echo "Smoke OK"
                         exit 0
                       fi
                       sleep 3
